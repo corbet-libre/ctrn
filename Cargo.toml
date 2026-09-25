@@ -1,0 +1,18 @@
+[package]
+name = "ctrn"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Transport leaf for the Tor network, the fallback P2P backend under cmsh, including the WebSocket-to-Tor bridge"
+license = "LGPL-3.0-only WITH LGPL-3.0-linking-exception"
+repository = "https://github.com/corbet-foss/ctrn"
+readme = "README.md"
+publish = false
+include = ["Cargo.toml", "src/**", "README.md", "LICENSE", "LICENSE.md", "LICENSES/LGPL-3.0-only.txt", "LICENSES/LGPL-3.0-linking-exception.txt", "LICENSES/GPL-3.0-only.txt"]
+
+[lib]
+crate-type = ["rlib"]
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
