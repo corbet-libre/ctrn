@@ -26,3 +26,12 @@ recovery. No gateway or Tor relay is deployed by these workflows. The workflows
 resolve one Cargo snapshot, share it across serial jobs and retain it alongside
 structured evidence. Maintained gateway source:
 https://github.com/privacy-ethereum/tor-js/blob/65bb21d536a405ba706689ca384fad2ee25e60a7/crates/tor-js-gateway/src/main.rs
+
+The browser public experiment builds the existing `service` source stage. The
+`test-network` stage deliberately requires a private network configuration and
+is never used as a public-network runtime. Browser-only followups run on
+`experiment/public-browser`; they verify the native program, production sources,
+manifest and CI-resolved Cargo.lock against the already successful native public
+commit before reusing that evidence. They run resolution and the browser job,
+not another native probe. A changed native input must qualify on
+`experiment/public-tor` instead. Both receipts must remain explicit.

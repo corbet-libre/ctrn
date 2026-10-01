@@ -1,7 +1,7 @@
 name: public-tor
 on:
   push:
-    branches: [experiment/public-tor]
+    branches: [experiment/public-tor, experiment/public-browser]
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,6 +15,7 @@ env:
   CARGO_TERM_COLOR: always
 jobs:
   public-transport:
+    name: ${{ github.ref_name == 'experiment/public-browser' && 'resolve' || 'public-transport' }}
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
@@ -33,6 +34,11 @@ jobs:
         rustc --version > public-resolver.txt
         cargo --version >> public-resolver.txt
         sha256sum Cargo.lock >> public-resolver.txt
+    - name: Keep the already tested native inputs unchanged for browser followups
+      if: github.ref_name == 'experiment/public-browser'
+      run: |
+        git fetch --depth=1 origin 54571dbe889fc1bb20183898ae78eb9f8b7661cf
+        git diff --exit-code 54571dbe889fc1bb20183898ae78eb9f8b7661cf -- Cargo.toml Cargo.lock src examples/public_network.rs
     - uses: actions/upload-artifact@v7
       with:
         name: public-resolved-lock
@@ -44,9 +50,13 @@ jobs:
       with:
         cache-on-failure: true
     - run: cargo fmt --all --check
+      if: github.ref_name != 'experiment/public-browser'
     - run: cargo clippy --locked --example public_network -- -D warnings
+      if: github.ref_name != 'experiment/public-browser'
     - run: cargo build --locked --example public_network
+      if: github.ref_name != 'experiment/public-browser'
     - name: Actual native public onions
+      if: github.ref_name != 'experiment/public-browser'
       run: |
         set -o pipefail
         timeout 26m target/debug/examples/public_network 2>&1 | tee public-contract.txt
@@ -85,7 +95,9 @@ jobs:
         path: ${{ runner.temp }}/torjs-target
         key: browser-torjs-65bb21d-arti-2be5b51-v1
     - run: python3 .github/check-first-party.py
-    - name: Build the reviewed browser runtime
+    - name: Build the production browser service stage
+      env:
+        TOR_BROWSER_STAGE: service
       run: bash .ci/browser-build.sh
     - name: Actual HTTPS browser over public Tor
       run: |

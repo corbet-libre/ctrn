@@ -9,10 +9,16 @@ git clone --quiet https://github.com/privacy-ethereum/tor-js.git "$torjs"
 git -C "$torjs" checkout --quiet 65bb21d536a405ba706689ca384fad2ee25e60a7
 git clone --quiet https://github.com/voltrevo/arti.git "$arti"
 git -C "$arti" checkout --quiet 2be5b51e895a687d1e7fc3ce1c01896730bcb9d3
-python3 browser/upstream/apply.py "$torjs" "$arti" test-network
+browser_stage="${TOR_BROWSER_STAGE:-test-network}"
+case "$browser_stage" in
+  test-network) browser_features=(--features browser-test-network) ;;
+  service) browser_features=() ;;
+  *) echo "Unsupported browser source stage" >&2; exit 1 ;;
+esac
+python3 browser/upstream/apply.py "$torjs" "$arti" "$browser_stage"
 cp browser/upstream/locks/tor-js-Cargo.lock "$torjs/Cargo.lock"
 cp browser/upstream/locks/arti-Cargo.lock "$arti/Cargo.lock"
-cargo build --locked --manifest-path "$torjs/Cargo.toml" -p tor-js --features browser-test-network --target wasm32-unknown-unknown
+cargo build --locked --manifest-path "$torjs/Cargo.toml" -p tor-js "${browser_features[@]}" --target wasm32-unknown-unknown
 bash .ci/wasm-tools.sh 0.2.122 "$RUNNER_TEMP/tor-bindgen"
 "$RUNNER_TEMP/tor-bindgen/wasm-bindgen" --target web --out-dir "$torjs/crates/tor-js-wasm/pkg" --out-name tor_js "$CARGO_TARGET_DIR/wasm32-unknown-unknown/debug/tor_js.wasm"
 cargo build --locked --manifest-path "$torjs/Cargo.toml" -p tor-js-gateway
