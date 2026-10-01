@@ -4,11 +4,12 @@
 accepts opaque `{scheme, bytes}` addresses, `listen` returns an address and an
 `accept` method, `health` reports Ready/Degraded/Stopped, and `network_changed`
 or `stop` revokes owned I/O. Its capability object claims byte streams only.
-Mesh's browser framing accepts these raw streams without parsing their address.
+Ferry's browser framing accepts these internal raw streams. Mesh's public member
+interface consists of bounded messages and calls.
 
 The lower platform factory `createTorJsOnionNode` is extracted from cmsg's browser Tor integration. It
 returns bounded raw byte streams (`read`, `write`, `close`); framing lives in
-Mesh. Explicit clock, storage, gateway list, loader and cancellation signal
+Ferry beneath Tor. Explicit clock, storage, gateway list, loader and cancellation signal
 are supplied by the embedding runtime. Concurrent pending dials count against
 the stream cap. Stop rejects pending operations and disposes late results.
 

@@ -15,8 +15,8 @@ const torDist = resolve(process.env.TORJS_DIST ?? '');
 const fixturePath = process.env.TOR_FIXTURE_JSON;
 if (!process.env.TORJS_DIST || !fixturePath || !process.env.FERRY_BROWSER) throw new Error('fixture paths required');
 const fixture = JSON.parse(await readFile(fixturePath, 'utf8'));
-const network = 'private';
-const contractDeadlineMs = 900_000;
+const network = fixture.testOnly === false ? 'public' : 'private';
+const contractDeadlineMs = network === 'public' ? 1_500_000 : 900_000;
 if (!binary || !artifact) throw new Error('BROWSER_BIN and BROWSER_EVIDENCE are required');
 let canaryConnections = 0;
 const canary = createTcpServer(socket => {
@@ -177,8 +177,10 @@ try {
     source: process.env.CI_COMMIT_SHA, network, testNetworkOnly: network === 'private',
     browser: browserMetadata?.Browser, runtime: process.version, progress,
     nonRelayCanaryConnections: canaryConnections,
-    failure: String(error).slice(0, 8192), chromiumStderr: stderr.slice(-8000),
-    unexpectedExternalRequests: forbiddenRequests.slice(0, 16).map(url => url.slice(0, 512)),
+    failure: network === 'private' ? String(error).slice(0, 8192) : 'Public browser contract failed',
+    chromiumStderr: network === 'private' ? stderr.slice(-8000) : undefined,
+    unexpectedExternalRequests: network === 'private'
+      ? forbiddenRequests.slice(0, 16).map(url => url.slice(0, 512)) : forbiddenRequests.length,
   }, null, 2) + '\n');
   throw error;
 } finally {

@@ -61,3 +61,7 @@ missing_docs = "warn"
 [[example]]
 name = "private_network"
 required-features = ["arti"]
+
+[[example]]
+name = "public_network"
+required-features = ["arti"]

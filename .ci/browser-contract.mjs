@@ -14,14 +14,24 @@ export async function runTorRuntimeContract() {
   check(await runtimeVectors() === 6, "controlled lifecycle vectors");
   progress.passed.push("controlled cancellation, pending capacity, deadlines and scoped-key transfer");
   const fixture = await (await fetch('/fixture.json')).json();
-  check(fixture.arti.vanguards.mode === 'full', 'full vanguards');
+  const privateNetwork = fixture.testOnly === true;
+  check(privateNetwork || fixture.testOnly === false, 'explicit fixture network');
+  if (privateNetwork) check(fixture.arti.vanguards.mode === 'full', 'full vanguards');
   progress.stage = 'non-relay gateway rejection';
   const gateway = new implementation.KpsGateway(fixture.gateway);
-  let rejected = false;
-  try { const io = await gateway.connect(fixture.nonRelayCanary, {signal: AbortSignal.timeout(15_000)}); io.close(); }
-  catch (error) { rejected = String(error) === `Error: CONNECT ${fixture.nonRelayCanary}: 403 target is not an advertised Tor relay`; }
-  finally { gateway.close(); }
-  check(rejected, 'non-relay exact 403');
+  const refuse = async (target, reason) => {
+    let rejected = false;
+    try { const io = await gateway.connect(target, {signal: AbortSignal.timeout(15_000)}); io.close(); }
+    catch (error) { rejected = String(error) === `Error: CONNECT ${target}: 403 ${reason}`; }
+    check(rejected, 'gateway exact 403 before TCP');
+  };
+  try {
+    await refuse(fixture.nonRelayCanary, privateNetwork
+      ? 'target is not an advertised Tor relay' : 'connections to local addresses are forbidden');
+    // Reserved documentation address cannot be a public Tor relay. This checks
+    // the allowlist independently of the public gateway's local-address ban.
+    if (!privateNetwork) await refuse('203.0.113.1:9', 'target is not an advertised Tor relay');
+  } finally { gateway.close(); }
   progress.passed.push('actual KPS rejects non-relay before TCP connect');
   // This fixture-only capability injects the private authorities. Production
   // factory options cannot inject Tor network configuration.
@@ -29,16 +39,22 @@ export async function runTorRuntimeContract() {
     constructor(options) { super({...options, testNetwork: JSON.stringify(fixture.arti)}); }
   }
   const nodes = [], listeners = [], frames = [];
+  const seeds = new Map();
+  const seed = index => {
+    if (!seeds.has(index)) seeds.set(index, privateNetwork
+      ? new Uint8Array(32).fill(index) : crypto.getRandomValues(new Uint8Array(32)));
+    return seeds.get(index).slice();
+  };
   const make = async (index) => {
     const n = await createTorJsBackend({gateway: fixture.gateway,
       scope: new Uint8Array(32).fill(index),
       identity: {onionKey: async scope => {
         check(scope.length === 32 && scope.every(x => x === index), 'scope key capability');
-        return new Uint8Array(32).fill(index);
+        return seed(index);
       }},
-      storage: new implementation.storage.MemoryStorage(), bootstrapDeadlineMs: 360_000,
+      storage: new implementation.storage.MemoryStorage(), bootstrapDeadlineMs: privateNetwork ? 360_000 : 600_000,
       operationDeadlineMs: 60_000, maximumStreams: 8,
-      load: async () => ({...implementation, TorClient: PrivateClient})});
+      load: async () => privateNetwork ? {...implementation, TorClient: PrivateClient} : implementation});
     nodes.push(n); return n;
   };
   try {
@@ -91,5 +107,10 @@ export async function runTorRuntimeContract() {
     check((await (await fetch('/__canary')).json()).connections === 0, 'zero direct canary connections');
     progress.stage = 'passed';
     return progress;
-  } finally { for (const frame of frames) frame.cancel(); for (const l of listeners) l.close(); for (const n of nodes) n.stop(); }
+  } finally {
+    for (const frame of frames) frame.cancel();
+    for (const l of listeners) l.close();
+    for (const n of nodes) n.stop();
+    for (const bytes of seeds.values()) bytes.fill(0);
+  }
 }
