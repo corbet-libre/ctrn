@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         ref: ${{ github.event.pull_request.head.sha || github.sha }}
         persist-credentials: false
@@ -22,7 +22,7 @@ jobs:
       run: python3 .github/check-first-party.py
     - name: Resolve one fresh dependency snapshot
       run: bash .ci/resolve.sh
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       with:
         name: resolved-lock
         path: 'Cargo.lock
@@ -35,11 +35,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         ref: ${{ github.event.pull_request.head.sha || github.sha }}
         persist-credentials: false
-    - uses: actions/download-artifact@v4
+    - uses: actions/download-artifact@v8
       with:
         name: resolved-lock
     - uses: dtolnay/rust-toolchain@stable
@@ -97,7 +97,7 @@ jobs:
 
         cargo llvm-cov --version'
     - name: Cache isolated Tor tools
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/.cache/ctrn-tools
         key: ctrn-tor-0.4.9.12-chutney-6cc1588-v1
@@ -105,12 +105,12 @@ jobs:
       run: bash .ci/tor-tools.sh
     - name: Real signed private Tor byte and message contract
       run: bash .ci/native-coverage.sh
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       if: always()
       with:
         name: private-tor-evidence
         path: ${{ runner.temp }}/tor-evidence
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       if: always()
       with:
         name: dependency-lock
@@ -119,7 +119,7 @@ jobs:
           dependency-metadata.json
 
           '
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       if: always()
       with:
         name: native-coverage
@@ -139,14 +139,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         ref: ${{ github.event.pull_request.head.sha || github.sha }}
         persist-credentials: false
-    - uses: actions/download-artifact@v4
+    - uses: actions/download-artifact@v8
       with:
         name: resolved-lock
-    - uses: actions/setup-node@v4
+    - uses: actions/setup-node@v7
       with:
         node-version: 22
     - uses: dtolnay/rust-toolchain@stable
@@ -155,14 +155,14 @@ jobs:
     - uses: Swatinem/rust-cache@v2
       with:
         cache-on-failure: true
-    - uses: actions/cache@v4
+    - uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/torjs-target
         key: browser-torjs-65bb21d-arti-2be5b51-v1
     - run: cargo metadata --locked --format-version 1 > /dev/null
     - name: Build reviewed browser transport
       run: bash .ci/browser-build.sh
-    - uses: actions/cache@v4
+    - uses: actions/cache@v6
       with:
         path: ~/.cache/ctrn-tools
         key: ctrn-tor-0.4.9.12-chutney-6cc1588-v1
@@ -188,7 +188,7 @@ jobs:
         "$HOME/.cache/ctrn-tools/venv/bin/python" .ci/private-network.py
 
         '
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       if: always()
       with:
         name: browser-tor-evidence
@@ -202,11 +202,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         ref: ${{ github.event.pull_request.head.sha || github.sha }}
         persist-credentials: false
-    - uses: actions/download-artifact@v4
+    - uses: actions/download-artifact@v8
       with:
         name: resolved-lock
     - run: python3 .github/check-first-party.py
@@ -217,11 +217,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         ref: ${{ github.event.pull_request.head.sha || github.sha }}
         persist-credentials: false
-    - uses: actions/download-artifact@v4
+    - uses: actions/download-artifact@v8
       with:
         name: native-coverage
     - name: Require complete line and branch coverage including actual Tor
