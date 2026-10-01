@@ -1,0 +1,95 @@
+// Disposable participants, genuine HTTPS browser -> WebRTC gateway -> Tor.
+import initCtrn from '/browser/pkg/ctrn.js';
+import initFerry from '/ferry/pkg/cfry.js';
+import { FramedStream } from '/ferry/streams.mjs';
+import { createTorJsBackend } from '/browser/tor-streams.mjs';
+import { runtimeVectors } from '/browser/contracts.mjs';
+import * as implementation from '/torjs/entryPoints/wasm-file/index.js';
+const check = (ok, label) => { if (!ok) throw new Error(`fixture: ${label}`); };
+const same = (a, b) => a?.length === b.length && a.every((n, i) => n === b[i]);
+export async function runTorRuntimeContract() {
+  const progress = globalThis.__ctrnTorRuntime = {stage: 'initialization', passed: []};
+  check(location.protocol === 'https:' && isSecureContext, 'HTTPS secure context');
+  await Promise.all([initCtrn(), initFerry()]);
+  check(await runtimeVectors() === 6, "controlled lifecycle vectors");
+  progress.passed.push("controlled cancellation, pending capacity, deadlines and scoped-key transfer");
+  const fixture = await (await fetch('/fixture.json')).json();
+  check(fixture.arti.vanguards.mode === 'full', 'full vanguards');
+  progress.stage = 'non-relay gateway rejection';
+  const gateway = new implementation.KpsGateway(fixture.gateway);
+  let rejected = false;
+  try { const io = await gateway.connect(fixture.nonRelayCanary, {signal: AbortSignal.timeout(15_000)}); io.close(); }
+  catch (error) { rejected = String(error) === `Error: CONNECT ${fixture.nonRelayCanary}: 403 target is not an advertised Tor relay`; }
+  finally { gateway.close(); }
+  check(rejected, 'non-relay exact 403');
+  progress.passed.push('actual KPS rejects non-relay before TCP connect');
+  // This fixture-only capability injects the private authorities. Production
+  // factory options cannot inject Tor network configuration.
+  class PrivateClient extends implementation.TorClient {
+    constructor(options) { super({...options, testNetwork: JSON.stringify(fixture.arti)}); }
+  }
+  const nodes = [], listeners = [], frames = [];
+  const make = async (index) => {
+    const n = await createTorJsBackend({gateway: fixture.gateway,
+      scope: new Uint8Array(32).fill(index),
+      identity: {onionKey: async scope => {
+        check(scope.length === 32 && scope.every(x => x === index), 'scope key capability');
+        return new Uint8Array(32).fill(index);
+      }},
+      storage: new implementation.storage.MemoryStorage(), bootstrapDeadlineMs: 360_000,
+      operationDeadlineMs: 60_000, maximumStreams: 8,
+      load: async () => ({...implementation, TorClient: PrivateClient})});
+    nodes.push(n); return n;
+  };
+  try {
+    progress.stage = 'two browser clients bootstrap';
+    const [a, b] = await Promise.all([make(1), make(2)]);
+    progress.stage = 'two onion publications';
+    const [la, lb] = await Promise.all([a.listen(), b.listen()]);
+    listeners.push(la, lb);
+    check(!same(la.address.bytes, lb.address.bytes), 'independent onion identities');
+    progress.passed.push('independent clients and onion services');
+    for (const bytes of [new Uint8Array(), new Uint8Array(65), new TextEncoder().encode('127.0.0.1:443')]) {
+      let refused = false;
+      try { const io = await a.dial({scheme:'tor',bytes}); io.close(); } catch { refused = true; }
+      check(refused, 'malformed endpoint');
+    }
+    progress.stage = 'framed onion duplex';
+    const pending = lb.accept();
+    const outbound = await a.dial(lb.address);
+    const incoming = await pending;
+    const options = {maximumBytes: 65536, timeoutMs: 60_000};
+    const tx = new FramedStream(outbound, options), rx = new FramedStream(incoming, options);
+    frames.push(tx, rx);
+    for (let i = 0; i < 128; i++) {
+      const bytes = new Uint8Array(i === 0 ? 0 : 1024).fill(i);
+      await tx.sendFrame(bytes);
+      const got = await rx.nextFrame(); check(same(got, bytes), 'payload equality');
+      await rx.sendFrame(got);
+      check(same(await tx.nextFrame(), bytes), 'echo equality');
+    }
+    progress.passed.push('128 full duplex frames including empty frame through Ferry wasm codec');
+    progress.stage = 'route loss cancellation';
+    const waitingRead = tx.nextFrame().then(() => false, () => true);
+    const waitingAccept = la.accept().then(io => {io.close(); return false;}, () => true);
+    a.network_changed();
+    check(await waitingRead && await waitingAccept, 'loss revokes pending I/O');
+    check(outbound.closed && a.health() === 'Degraded', 'loss closes owned stream');
+    let failed = false;
+    try { await a.dial(lb.address); } catch { failed = true; }
+    check(failed, 'no fallback after loss');
+    progress.passed.push('loss closes reads, accept and dial without direct fallback');
+    progress.stage = 'restart with independent runtime';
+    const fresh = await make(1), lf = await fresh.listen(); listeners.push(lf);
+    check(same(lf.address.bytes, la.address.bytes), 'Vault scope identity survives runtime restart');
+    const accepting = lf.accept(), io = await b.dial(lf.address);
+    const fi = new FramedStream(io, options), fj = new FramedStream(await accepting, options);
+    frames.push(fi, fj);
+    await fi.sendFrame(new Uint8Array([9, 8, 7]));
+    check(same(await fj.nextFrame(), new Uint8Array([9, 8, 7])), 'restart frame');
+    progress.passed.push('fresh runtime restores scoped onion identity and exchanges frames');
+    check((await (await fetch('/__canary')).json()).connections === 0, 'zero direct canary connections');
+    progress.stage = 'passed';
+    return progress;
+  } finally { for (const frame of frames) frame.cancel(); for (const l of listeners) l.close(); for (const n of nodes) n.stop(); }
+}

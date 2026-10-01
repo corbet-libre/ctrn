@@ -1,1 +1,5 @@
 /target
+
+__pycache__/
+browser/pkg/
+node_modules/

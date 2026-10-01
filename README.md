@@ -1,26 +1,45 @@
 # ctrn
 
-**Transport leaf for the Tor network.**
+Tor onion transport under Mesh, using Arti. The adapter is payload agnostic;
+it never dials peers directly, resolves peer DNS, interprets payloads or stores mail.
 
-`ctrn` will connect `cmsh` to the Tor network (Arti native and in WebAssembly, onion services), the fallback backend, and deploy the stateless WebSocket-to-Tor bridge for browsers.
+## Scope
 
-Status: name reserved, no implementation yet.
+**Purpose and home.** The Tor backend beneath Mesh: bootstrap, anonymous onion
+hosting/dialling and network health. Tor is the launch backend and remains a full
+backup when the separate Veilid backend qualifies.
 
-## Boundaries
+**Owns.** Native Arti and browser Tor integration, community-scoped onion identity
+from a Vault capability, endpoint validation, and a complete-message port over
+Ferry. The browser gateway carries encrypted transport bytes, never plaintext.
 
-What it does:
+**Never.** Connect directly to peer IP/DNS, select fallback, retry uncertain writes,
+interpret MLS or records, store mail, or reuse one onion identity across communities.
+Operator bootstrap services store no DHT records and are tied to no community.
 
-- Implements the `cmsh` backend interface over Tor and ships the WebSocket-to-Tor bridge deployment.
+**States and ports.** Stopped → Bootstrapping → Ready; loss leads to failure and
+withdraws reachability. `Node` lifecycle/health plus `messages::Messages` provide
+bounded message/call/listener operations. Byte I/O stays beneath the message API.
+Stopping a node revokes every operation and one-use reply from that generation.
 
-What it never does:
+**Invariants and tests.** No direct fallback or plaintext logging. Independent native
+and browser private-Tor round trips, endpoint refusal, route loss/restart, HTTPS
+gateway relay restrictions and a zero direct-peer socket canary. Public-network
+transport evidence and device-node DHT restore need separate verification; format
+and private-network tests do not prove either. Full Vanguards is the current
+implementation setting and remains under scope review, not a newly decided policy.
 
-- Payload-agnostic: never interprets or stores payloads.
-- The bridge is stateless and relays only encrypted Tor traffic.
-- Never decides fallback (that is `cmsh`).
+## Reuse and maintained implementations
 
-## License
+- [Arti 0.46](https://docs.rs/arti-client/0.46.0/arti_client/): Rust Tor bootstrap,
+  onion client/service, circuit isolation, full vanguards and ephemeral keystore.
+- Existing cmsg `src/transport.rs`: exact v3 endpoint checksum validation.
+- Existing cmsg embedded-onion/browser experiments: bounded rendezvous handling,
+  service readiness and pinned TorJS/browser gateway patches.
+- [Ferry (`cfry`)](https://github.com/corbet-foss/cfry): bounded messages,
+  partial byte I/O, backpressure, framing and yamux lifecycle.
+- Tor owns its low-level futures-io port; Mesh adapts the message port downward.
+- C Tor plus the Tor Project's Chutney: signed private-network CI fixture.
 
-Copyright 2026 Julian Y. Richard Corbet. Licensed under
-[LGPL-3.0-only](LICENSES/LGPL-3.0-only.txt)
-[WITH LGPL-3.0-linking-exception](LICENSES/LGPL-3.0-linking-exception.txt).
-See [LICENSE.md](LICENSE.md).
+[Contract](docs/CONTRACT.md) describes API, states and current validation scope.
+LGPL-3.0-only WITH LGPL-3.0-linking-exception; see [LICENSE.md](LICENSE.md).
