@@ -5,29 +5,25 @@ it never dials peers directly, resolves peer DNS, interprets payloads or stores 
 
 ## Scope
 
-**Purpose and home.** The Tor backend beneath Mesh: bootstrap, anonymous onion
-hosting/dialling and network health. Tor is the launch backend and remains a full
-backup when the separate Veilid backend qualifies.
+### Purpose
 
-**Owns.** Native Arti and browser Tor integration, community-scoped onion identity
-from a Vault capability, endpoint validation, and a complete-message port over
-Ferry. The browser gateway carries encrypted transport bytes, never plaintext.
+ctrn is the Tor transport backend under Mesh, providing bootstrap, anonymous onion hosting and dialling, and network health, serving as the launch transport and remaining as a full backup with Veilid-compatible structures.
 
-**Never.** Connect directly to peer IP/DNS, select fallback, retry uncertain writes,
-interpret MLS or records, store mail, or reuse one onion identity across communities.
-Operator bootstrap services store no DHT records and are tied to no community.
+### Owns
 
-**States and ports.** Stopped → Bootstrapping → Ready; loss leads to failure and
-withdraws reachability. `Node` lifecycle/health plus `messages::Messages` provide
-bounded message/call/listener operations. Byte I/O stays beneath the message API.
-Stopping a node revokes every operation and one-use reply from that generation.
+Native and WebAssembly operation using Arti, including bootstrap, onion service publication, and dialling. One onion identity per community from a Vault capability, with onion endpoint validation inside the adapter. A browser gateway client that acts only as a byte pipe and never as a Tor node. A complete-message port over cfry Ferry for Mesh, plus Tor analogues for missing features built with Veilid semantics.
 
-**Invariants and tests.** No direct fallback or plaintext logging. Independent native
-and browser private-Tor round trips, endpoint refusal, route loss/restart, HTTPS
-gateway relay restrictions and a zero direct-peer socket canary. Public-network
-transport evidence and device-node DHT restore need separate verification; format
-and private-network tests do not prove either. Full Vanguards is the current
-implementation setting and remains under scope review, not a newly decided policy.
+### Never
+
+No direct IP or DNS connections to peers and no fallback to direct transport. Does not own MLS, offline mailboxes, or DHT record claims. Does not expose Tor internals above Mesh and does not reuse one onion identity across communities. Does not host onion services for member traffic to services, which uses HTTPS by default. Does not retry after an unknown write outcome.
+
+### States
+
+Stopped becomes Bootstrapping becomes Ready. Route or runtime loss leads to Degraded, Reconnecting, or Failed. Stopping closes all streams and withdraws reachability.
+
+### Test obligations
+
+Real native and browser onion round trips on a private Tor network, with malformed endpoints refused and the browser HTTPS gateway refusing non-relay targets. Restart and route loss close the affected streams, and Tor failure reports Unavailable without falling back to direct transport. Readiness includes bootstrap and onion publication, with real one-to-one MLS over Tor and separate public-network browser evidence before release. Shared obligations apply: stable Rust with identical native and WebAssembly test vectors, an explicit state machine with injected clock, randomness, storage, and network ports, full line and branch coverage over real round trips with injected delay, duplication, loss, cancellation, clock regression, corruption, and storage conflicts, per-community isolation of keys, transport identities, sessions, and stores, bounded bytes, parsing, queues, and work with no identifiers, plaintext, or secrets in errors, reuse of maintained third-party code with no own crypto, and no personal identifiers in outbound requests.
 
 ## Reuse and maintained implementations
 
