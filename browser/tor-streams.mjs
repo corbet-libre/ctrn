@@ -1,4 +1,4 @@
-import { OnionEndpoint } from './pkg/ctrn.js';
+import { OnionEndpoint, SnowflakeTransport } from './pkg/ctrn.js';
 
 const failure = () => new Error('ctrn:Unavailable');
 const invalid = () => new Error('ctrn:InvalidConfiguration');
@@ -9,19 +9,57 @@ function dispose(value) {
   try { value?.free(); } catch { /* disposal remains best effort */ }
 }
 
+/** TorJS socket provider over Snowflake: Arti dials its bridges, and each
+ * dial becomes a Snowflake session through a volunteer proxy. Glue only; the
+ * transport and its flow control live in Rust.
+ */
+function snowflakeProvider(transport) {
+  return {
+    gateway: undefined,
+    async connect(address) {
+      const socket = await transport.connect(address);
+      let closed = false;
+      const close = () => { if (!closed) { closed = true; socket.close(); socket.free(); } };
+      return {
+        readable: new ReadableStream({
+          async pull(controller) {
+            let chunk;
+            try { chunk = closed ? null : await socket.read(); } catch (error) { close(); throw error; }
+            if (chunk) controller.enqueue(chunk); else { controller.close(); close(); }
+          },
+          cancel: close,
+        }, { highWaterMark: 0 }),
+        writable: new WritableStream({ write: chunk => socket.write(chunk), close, abort: close }),
+        close,
+      };
+    },
+    close() { transport.close(); },
+  };
+}
+
 /** Tor-only byte runtime; framing belongs to Mesh. `load` is the trusted
  * platform network port, also used to exercise the pinned private-network build.
- * The caller supplies community-local storage and an explicit gateway list.
+ * The caller supplies community-local storage and exactly one entry into Tor:
+ * `snowflake` (`true` for the Tor Project's public set-up, or an explicit
+ * configuration) or, for private test networks only, an explicit gateway list.
  */
-export async function createTorJsOnionNode({ gateway, storage, scope, identity, bootstrapDeadlineMs,
+export async function createTorJsOnionNode({ gateway, snowflake, storage, scope, identity, bootstrapDeadlineMs,
   operationDeadlineMs, maximumStreams = 64, clock = systemClock,
   load = () => import('tor-js/wasm-file'), signal } = {}) {
-  const gateways = typeof gateway === 'string' ? [gateway] : gateway;
-  if (!Array.isArray(gateways) || gateways.length < 1 || gateways.length > 16
-      || [...gateways].some(x => typeof x !== 'string' || !x.length || x.length > 4096)
+  const gateways = gateway === undefined ? [] : typeof gateway === 'string' ? [gateway] : gateway;
+  const viaSnowflake = snowflake !== undefined;
+  if (viaSnowflake === (gateway !== undefined)
+      || (viaSnowflake && snowflake !== true && (typeof snowflake !== 'object' || snowflake === null))
+      || (!viaSnowflake && (!Array.isArray(gateways) || gateways.length < 1 || gateways.length > 16
+        || [...gateways].some(x => typeof x !== 'string' || !x.length || x.length > 4096)))
       || !bounded(bootstrapDeadlineMs, 600_000) || !bounded(operationDeadlineMs, 60_000)
       || !bounded(maximumStreams, 64)) throw invalid();
   if (!(scope instanceof Uint8Array) || scope.length !== 32 || typeof identity?.onionKey !== "function") throw invalid();
+  let transport;
+  try {
+    transport = !viaSnowflake ? undefined
+      : snowflake === true ? SnowflakeTransport.torProject() : new SnowflakeTransport(JSON.stringify(snowflake));
+  } catch { throw invalid(); }
   const scoped = scope.slice();
   const entries = [...gateways];
   const closedSignal = new AbortController();
@@ -31,7 +69,7 @@ export async function createTorJsOnionNode({ gateway, storage, scope, identity, 
     if (state === 'Stopped') return;
     state = 'Stopped'; closedSignal.abort(); listener?.close();
     for (const stream of streams) stream.close();
-    streams.clear(); dispose(client);
+    streams.clear(); dispose(client); dispose(transport);
     signal?.removeEventListener('abort', close);
   };
   if (signal?.aborted) { close(); throw failure(); }
@@ -110,7 +148,10 @@ export async function createTorJsOnionNode({ gateway, storage, scope, identity, 
       && await TorClient?.onionServiceSupported?.() === true,
       Math.max(1, bootstrapDeadlineMs - (clock.now() - start)));
     if (!supported || closedSignal.signal.aborted) throw failure();
-    client = new TorClient({ gateway: entries, storage, log: new Log({ rawLog: () => {} }), logLevel: 'error' });
+    const entry = transport
+      ? { socketProvider: snowflakeProvider(transport), bridges: transport.bridgeLines() }
+      : { gateway: entries };
+    client = new TorClient({ ...entry, storage, log: new Log({ rawLog: () => {} }), logLevel: 'error' });
     if (typeof client.hostOnionWithKey !== "function") throw failure();
     const remaining = bootstrapDeadlineMs - (clock.now() - start);
     if (remaining <= 0) throw failure();

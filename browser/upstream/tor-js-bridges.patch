@@ -1,0 +1,99 @@
+diff --git a/crates/tor-js-wasm/Cargo.toml b/crates/tor-js-wasm/Cargo.toml
+index 8f35b64..f493482 100644
+--- a/crates/tor-js-wasm/Cargo.toml
++++ b/crates/tor-js-wasm/Cargo.toml
+@@ -23,6 +23,7 @@ arti-client = { path = "../../../arti/crates/arti-client", default-features = fa
+     "vanguards",
+     "onion-service-service",
+     "ephemeral-keystore",
++    "bridge-client",
+ ]}
+ tor-rtcompat = { path = "../../../arti/crates/tor-rtcompat", default-features = false }
+ tor-persist = { path = "../../../arti/crates/tor-persist", default-features = false }
+diff --git a/crates/tor-js-wasm/src/lib.rs b/crates/tor-js-wasm/src/lib.rs
+index 2c3a33d..27742de 100644
+--- a/crates/tor-js-wasm/src/lib.rs
++++ b/crates/tor-js-wasm/src/lib.rs
+@@ -234,6 +234,8 @@ pub struct TorClientOptions {
+     storage: Option<JsStorageInterface>,
+     /// Optional callback returning bootstrap.zip bytes for fast directory pre-population
+     fast_bootstrap: Option<js_sys::Function>,
++    /// Bridge lines (`"address fingerprint"`); when set, every channel goes to a bridge
++    bridges: Vec<String>,
+ }
+ 
+ #[wasm_bindgen]
+@@ -254,6 +256,7 @@ impl TorClientOptions {
+             connect,
+             storage: None,
+             fast_bootstrap: None,
++            bridges: Vec::new(),
+         }
+     }
+ 
+@@ -285,6 +288,17 @@ impl TorClientOptions {
+         self.fast_bootstrap = Some(callback);
+         self
+     }
++
++    /// Use bridges: every channel then goes to one of these bridges, opened
++    /// through the connect function (for example over a Snowflake proxy).
++    ///
++    /// Each line is `"address:port FINGERPRINT"`, as in a torrc `Bridge` line
++    /// without the leading keyword.
++    #[wasm_bindgen(js_name = withBridges)]
++    pub fn with_bridges(mut self, lines: Vec<String>) -> Self {
++        self.bridges = lines;
++        self
++    }
+ }
+ 
+ // ============================================================================
+@@ -409,6 +423,18 @@ async fn create_client(options: TorClientOptions) -> Result<TorClient, JsValue>
+         tor_guardmgr::VanguardMode::Full,
+     ));
+ 
++    for line in &options.bridges {
++        let bridge: arti_client::config::BridgeConfigBuilder = line
++            .parse()
++            .map_err(|e| JsTorError::config(format!("Invalid bridge line: {}", e)).into_js_value())?;
++        config_builder.bridges().bridges().push(bridge);
++    }
++    if !options.bridges.is_empty() {
++        config_builder
++            .bridges()
++            .enabled(arti_client::config::BoolOrAuto::Explicit(true));
++    }
++
+     // Storage paths (required by config validation, but not used on WASM)
+     config_builder
+         .storage()
+diff --git a/src/TorClient.ts b/src/TorClient.ts
+index 0367bb1..1252d3a 100644
+--- a/src/TorClient.ts
++++ b/src/TorClient.ts
+@@ -96,6 +96,10 @@ export class TorClient {
+       (addr: string) => sp.connect(addr),
+     );
+ 
++    if (options.bridges?.length) {
++      wasmOptions = wasmOptions.withBridges(options.bridges);
++    }
++
+     const storage = options.storage ?? createAutoStorage();
+     wasmOptions = wasmOptions.withStorage(storage);
+ 
+diff --git a/src/types.ts b/src/types.ts
+index 08aecf3..49c47bc 100644
+--- a/src/types.ts
++++ b/src/types.ts
+@@ -44,6 +44,9 @@ export type TorClientOptions = {
+ 
+   /** Optional custom socket provider. When set, overrides the default ArtiSocketProvider created from the gateway address. */
+   socketProvider?: ArtiSocketProvider;
++
++  /** Optional bridge lines (`"address:port FINGERPRINT"`); every channel then goes to a bridge. */
++  bridges?: string[];
+ };
+ 
+ export type { TorStorage } from '#wasm';

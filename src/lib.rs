@@ -7,6 +7,7 @@ mod browser;
 mod endpoint;
 pub mod messages;
 mod node;
+mod snowflake;
 pub use cfry::MessageLimits;
 pub use messages::{Received, Reply};
 mod address;

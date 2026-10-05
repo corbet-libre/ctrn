@@ -1,5 +1,6 @@
-// Disposable participants, genuine HTTPS browser -> WebRTC gateway -> Tor.
-import initCtrn from '/browser/pkg/ctrn.js';
+// Disposable participants, genuine HTTPS browser -> Tor, entering through a
+// WebRTC gateway (test networks) or volunteer Snowflake proxies (public).
+import initCtrn, { SnowflakeTransport } from '/browser/pkg/ctrn.js';
 import initFerry from '/ferry/pkg/cfry.js';
 import { FramedStream } from '/ferry/streams.mjs';
 import { createTorJsBackend } from '/browser/tor-streams.mjs';
@@ -17,6 +18,21 @@ export async function runTorRuntimeContract() {
   const privateNetwork = fixture.testOnly === true;
   check(privateNetwork || fixture.testOnly === false, 'explicit fixture network');
   if (privateNetwork) check(fixture.arti.vanguards.mode === 'full', 'full vanguards');
+  const snowflake = fixture.snowflake === true;
+  check(!snowflake || (!privateNetwork && fixture.gateway === undefined), 'Snowflake only on the public network, without a gateway');
+  if (snowflake) {
+    progress.stage = 'Snowflake non-bridge refusal';
+    const transport = SnowflakeTransport.torProject();
+    try {
+      for (const target of [fixture.nonRelayCanary, '203.0.113.1:9']) {
+        let refused = false;
+        try { (await transport.connect(target)).close(); }
+        catch (error) { refused = error === 'ctrn:Unavailable'; }
+        check(refused, 'Snowflake refuses addresses that are not configured bridges');
+      }
+    } finally { transport.close(); transport.free(); }
+    progress.passed.push('Snowflake transport refuses every non-bridge address before any network use');
+  } else {
   progress.stage = 'non-relay gateway rejection';
   const gateway = new implementation.KpsGateway(fixture.gateway);
   const refuse = async (target, reason) => {
@@ -33,6 +49,7 @@ export async function runTorRuntimeContract() {
     if (!privateNetwork) await refuse('203.0.113.1:9', 'target is not an advertised Tor relay');
   } finally { gateway.close(); }
   progress.passed.push('actual KPS rejects non-relay before TCP connect');
+  }
   // This fixture-only capability injects the private authorities. Production
   // factory options cannot inject Tor network configuration.
   class PrivateClient extends implementation.TorClient {
@@ -46,7 +63,7 @@ export async function runTorRuntimeContract() {
     return seeds.get(index).slice();
   };
   const make = async (index) => {
-    const n = await createTorJsBackend({gateway: fixture.gateway,
+    const n = await createTorJsBackend({...(snowflake ? {snowflake: true} : {gateway: fixture.gateway}),
       scope: new Uint8Array(32).fill(index),
       identity: {onionKey: async scope => {
         check(scope.length === 32 && scope.every(x => x === index), 'scope key capability');

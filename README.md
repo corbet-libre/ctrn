@@ -40,6 +40,16 @@ implementation setting and remains under scope review, not a newly decided polic
   partial byte I/O, backpressure, framing and yamux lifecycle.
 - Tor owns its low-level futures-io port; Mesh adapts the message port downward.
 - C Tor plus the Tor Project's Chutney: signed private-network CI fixture.
+- Browser entry into Tor: our own Snowflake client (`src/snowflake`), written
+  in safe Rust from the Snowflake protocol and the Tor Project's BSD-licensed
+  Go client. Browsers cannot open TCP, so Arti dials the Tor Project's
+  Snowflake bridges and each dial travels over WebRTC through a volunteer proxy
+  matched by the Tor Project broker; no gateway or relay of ours is involved.
+  Layers as in the reference: smux v2 stream, KCP ([`kcp`](https://crates.io/crates/kcp)),
+  encapsulation, data channel; the KCP session survives proxy churn. TorJS
+  receives bridge lines and a socket provider; Arti's channel deadline is
+  raised for browser builds because a proxy set-up takes longer than its
+  native five seconds (`browser/upstream/*bridges*`, `*snowflake-timeout*`).
 
 [Contract](docs/CONTRACT.md) describes API, states and current validation scope.
 LGPL-3.0-only WITH LGPL-3.0-linking-exception; see [LICENSE.md](LICENSE.md).
