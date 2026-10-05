@@ -19,7 +19,7 @@ mod tracked;
 pub use address::{Address, MAX_ADDRESS_BYTES, Scheme};
 pub use async_trait::async_trait;
 pub use capabilities::{Capabilities, LatencyClass};
-pub use endpoint::{OnionEndpoint, scheme};
+pub use endpoint::{OnionEndpoint, TOR3, scheme};
 pub use error::{Error, ErrorKind};
 pub use io::{Backend, BoxStream, ByteStream, Listener, MaybeSend, MaybeSync};
 pub use node::{Clock, Limits, Network, Node, Scope, State};
