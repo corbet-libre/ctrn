@@ -1,6 +1,8 @@
 //! Browser endpoint validation shared with native, including onion checksum.
 use crate::OnionEndpoint;
 use wasm_bindgen::prelude::*;
+mod network;
+pub use network::BrowserNetwork;
 /// Checked Tor endpoint for the browser platform adapter.
 #[wasm_bindgen(js_name=OnionEndpoint)]
 pub struct BrowserEndpoint(OnionEndpoint);

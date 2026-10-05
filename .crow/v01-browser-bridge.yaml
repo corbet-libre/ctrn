@@ -1,0 +1,47 @@
+when:
+  - event: manual
+    branch: foreman/v01-browser-bridge-20261005
+labels:
+  backend: local
+skip_clone: true
+variables:
+  SOURCE_ARCHIVE: {default: ""}
+  SOURCE_SHA256: {default: ""}
+  WORKER_TEMP_ROOT: {default: "/workspaces"}
+  WORKER_TOOL_PATH: {default: "/nix/store/4nq83n0fhihwmz04wip502j8f5jdi9cg-pkg-config-0.29.2/bin:/nix/store/4cmg9n7x401wksz1rmx571q6ki80pnys-lld-22.1.8/bin:/nix/store/jpcqlbhkwxwvq507mq0hkacpxbxcdwjj-rustfmt-1.98.1/bin:/nix/store/n88pdyarvdpyw98fahxcb03733nsclhq-clippy-1.98.1/bin:/nix/var/nix/profiles/system/sw/bin:/shared"}
+  PKG_CONFIG_PATH: {default: "/nix/store/zh4ns9db9vnq3gi42k0rgpr6sc7l12a5-openssl-3.6.4-dev/lib/pkgconfig:/nix/store/3jcwbrr7fg5jmyiw8xw02i3lw978mgq1-sqlite-3.53.3-dev/lib/pkgconfig"}
+  FERRY_SOURCE_BUNDLE: {default: "/workspaces/ci-sources/149-source-cfry/bacbe255a9d41e280104197de5bacbc959e9371d9d209d402aacc3e738860c3f.bundle"}
+  WASM_BINDGEN_BIN_DIR: {default: "/caches/cargo/ccid-artifacts/cblc-g2-proof-diagnostic/373ca9499259ef4cb35cf5b5aa324d264f3ccc70.USfm8icC/runner"}
+  WASM_BINDGEN_CLI_SHA256: {default: "fb59da714982a04273e9e4b09a85e523e5dd04de35b1a4a8b1641785ee7a71cf"}
+  WASM_BINDGEN_RUNNER_SHA256: {default: "fc3146e83e932e0a239b58021bfd7cc804ff7d1a24b7e7509a1608a50f4f86f8"}
+steps:
+  - name: controlled-browser-bridge
+    image: bash
+    commands:
+      - |
+        set -eu
+        export PATH="$${WORKER_TOOL_PATH:?}:$${PATH}"
+        exec python3 - <<'PY'
+        import hashlib, os, pathlib, re, subprocess, tarfile, tempfile
+        assert os.environ.get('CI_REPO_CLONE_URL') == 'https://forge.corbet.ch/corbet-foss/ctrn.git', 'private Forgejo ctrn required'
+        archive = pathlib.Path(os.environ['SOURCE_ARCHIVE'])
+        digest = os.environ['SOURCE_SHA256']
+        assert re.fullmatch(r'[0-9a-f]{64}', digest), 'source archive hash required'
+        with archive.open('rb') as stream:
+            assert hashlib.file_digest(stream, 'sha256').hexdigest() == digest, 'source archive hash mismatch'
+        with archive.open('rb') as stream:
+            commit = subprocess.check_output(['git', 'get-tar-commit-id'], stdin=stream, text=True).strip()
+        assert commit == os.environ['CI_COMMIT_SHA'], 'root archive does not match dispatched commit'
+        with tempfile.TemporaryDirectory(prefix='ctrn-v01-browser-', dir=os.environ['WORKER_TEMP_ROOT']) as directory:
+            os.environ['TMPDIR'] = directory
+            with tarfile.open(archive) as source:
+                source.extractall(directory, filter='data')
+            subprocess.run(['git', 'init', '--quiet', directory], check=True)
+            subprocess.run(['git', '-C', directory, 'add', '--force', '.'], check=True)
+            for path in pathlib.Path(directory).rglob('*'):
+                if not path.is_symlink():
+                    os.utime(path, None)
+            result = subprocess.run(['timeout', '--signal=TERM', '--kill-after=30s', '100m',
+                                     'python3', '.ci/v01-browser-bridge.py'], cwd=directory)
+            raise SystemExit(result.returncode)
+        PY

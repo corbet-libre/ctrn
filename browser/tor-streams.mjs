@@ -188,7 +188,7 @@ export async function createTorJsOnionNode({ gateway, snowflake, storage, scope,
         if (actualPort !== port || !['running', 'degraded-reachable'].includes(service.readiness)) throw failure();
         let ended = false, accepting = false;
         const abort = new AbortController();
-        listener = {
+        const published = {
           host, port,
           async accept() {
             if (ended || accepting || state !== 'Ready') throw failure();
@@ -200,12 +200,17 @@ export async function createTorJsOnionNode({ gateway, snowflake, storage, scope,
                 if (raw !== null) return own(raw, release);
               }
               throw failure();
-            } catch { release(); listener.close(); throw failure(); }
+            } catch { release(); published.close(); throw failure(); }
             finally { accepting = false; }
           },
-          close() { if (!ended) { ended = true; abort.abort(); dispose(service); } },
+          close() {
+            if (ended) return;
+            ended = true; abort.abort(); dispose(service);
+            if (listener === published) listener = undefined;
+          },
         };
-        return listener;
+        listener = published;
+        return published;
       } catch { dispose(service); close(); throw failure(); }
     },
     networkChanged() { close(); }, close,

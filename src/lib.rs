@@ -3,7 +3,7 @@
 #[cfg(all(feature = "arti", not(target_arch = "wasm32")))]
 pub mod arti;
 #[cfg(target_arch = "wasm32")]
-mod browser;
+pub mod browser;
 mod endpoint;
 pub mod messages;
 mod node;
