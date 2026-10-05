@@ -96,17 +96,43 @@ export async function runTorRuntimeContract() {
     check(failed, 'no fallback after loss');
     progress.passed.push('loss closes reads, accept and dial without direct fallback');
     progress.stage = 'restart with independent runtime';
+    // A real restart: the previous runtime and its service are gone first.
+    la.close(); listeners.splice(listeners.indexOf(la), 1);
+    a.stop(); nodes.splice(nodes.indexOf(a), 1);
     const fresh = await make(1), lf = await fresh.listen(); listeners.push(lf);
     check(same(lf.address.bytes, la.address.bytes), 'Vault scope identity survives runtime restart');
-    const accepting = lf.accept(), io = await b.dial(lf.address);
-    const fi = new FramedStream(io, options), fj = new FramedStream(await accepting, options);
-    frames.push(fi, fj);
-    await fi.sendFrame(new Uint8Array([9, 8, 7]));
-    check(same(await fj.nextFrame(), new Uint8Array([9, 8, 7])), 'restart frame');
+    // Peers retry the whole exchange while the restarted service's new
+    // descriptor propagates, within a bounded window (public directories take
+    // minutes). Every failed attempt is recorded with its error.
+    const exchangeUntil = Date.now() + (privateNetwork ? 60_000 : 300_000);
+    progress.restartAttempts = [];
+    let accepting = lf.accept();
+    for (;;) {
+      let fi, fj;
+      try {
+        const io = await b.dial(lf.address);
+        const incoming = await accepting;
+        accepting = lf.accept();
+        fi = new FramedStream(io, options); fj = new FramedStream(incoming, options);
+        frames.push(fi, fj);
+        await fi.sendFrame(new Uint8Array([9, 8, 7]));
+        check(same(await fj.nextFrame(), new Uint8Array([9, 8, 7])), 'restart frame');
+        progress.restartAttempts.push({at: Date.now(), ok: true});
+        break;
+      } catch (error) {
+        progress.restartAttempts.push({at: Date.now(), ok: false, error: String(error).slice(0, 200)});
+        fi?.cancel(); fj?.cancel();
+        if (Date.now() > exchangeUntil) throw error;
+        await new Promise(resolve => setTimeout(resolve, 15_000));
+      }
+    }
     progress.passed.push('fresh runtime restores scoped onion identity and exchanges frames');
     check((await (await fetch('/__canary')).json()).connections === 0, 'zero direct canary connections');
     progress.stage = 'passed';
     return progress;
+  } catch (error) {
+    progress.error = String(error?.stack ?? error).slice(0, 2000);
+    throw error;
   } finally {
     for (const frame of frames) frame.cancel();
     for (const l of listeners) l.close();
