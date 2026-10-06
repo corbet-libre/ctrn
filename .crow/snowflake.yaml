@@ -1,0 +1,48 @@
+when:
+  - event: manual
+    branch: experiment/public-browser
+labels:
+  backend: local
+skip_clone: true
+variables:
+  SOURCE_ARCHIVE: {default: ""}
+  SOURCE_SHA256: {default: ""}
+  FERRY_SOURCE_BUNDLE: {default: ""}
+  FERRY_SOURCE_SHA256: {default: ""}
+  WORKER_TOOL_PATH: {default: ""}
+  WORKER_TEMP_ROOT: {default: ""}
+  PKG_CONFIG_PATH: {default: ""}
+  CI_JOBS: {default: "2"}
+  CI_MIN_AVAILABLE_MB: {default: "8192"}
+  CHECKS: {default: "native,wasm,public"}
+steps:
+  - name: snowflake
+    image: bash
+    commands:
+      - |
+        set -eu
+        export PATH="$${WORKER_TOOL_PATH:?Provisioned worker tools required}:$${PATH}"
+        exec python3 - <<'PY'
+        import hashlib, os, pathlib, subprocess, tarfile, tempfile
+        archive = pathlib.Path(os.environ['SOURCE_ARCHIVE'])
+        with archive.open('rb') as stream:
+            assert hashlib.file_digest(stream, 'sha256').hexdigest() == os.environ['SOURCE_SHA256']
+        with archive.open('rb') as stream:
+            commit = subprocess.check_output(['git', 'get-tar-commit-id'], stdin=stream, text=True).strip()
+        assert commit == os.environ['CI_COMMIT_SHA']
+        # Arti checks every parent directory; use the worker's protected scratch
+        # root instead of a shared temporary directory without the sticky bit.
+        with tempfile.TemporaryDirectory(prefix='ctrn-snowflake-', dir=os.environ['WORKER_TEMP_ROOT']) as directory:
+            os.environ['TMPDIR'] = directory
+            with tarfile.open(archive) as source:
+                source.extractall(directory, filter='data')
+            # The dependency policy inspects tracked paths, even for archives.
+            subprocess.run(['git', 'init', '--quiet', directory], check=True)
+            subprocess.run(['git', '-C', directory, 'add', '--force', '.'], check=True)
+            for path in pathlib.Path(directory).rglob('*'):
+                if not path.is_symlink():
+                    os.utime(path, None)
+            result = subprocess.run(['timeout', '--signal=TERM', '--kill-after=30s', '100m',
+                                     'bash', '.ci/snowflake-check.sh'], cwd=directory)
+            raise SystemExit(result.returncode)
+        PY

@@ -105,11 +105,49 @@ impl<R: Runtime> Network for ArtiNetwork<R> {
             .bootstrap_behavior(BootstrapBehavior::Manual)
             .create_unbootstrapped_async()
             .await
-            .map_err(|_| {
-                Error::new(
-                    crate::ErrorKind::Network,
-                    "Tor runtime initialization failed",
-                )
+            .map_err(|error| {
+                use arti_client::{ErrorKind as Kind, HasKind};
+                // Retain only the public, fieldless category. Formatting the
+                // upstream error could expose paths, keys or peer information.
+                let context = match error.kind() {
+                    Kind::FsPermissions => {
+                        "Tor runtime initialization failed: filesystem permissions"
+                    }
+                    Kind::PersistentStateAccessFailed => {
+                        "Tor runtime initialization failed: state access"
+                    }
+                    Kind::PersistentStateCorrupted => {
+                        "Tor runtime initialization failed: state corruption"
+                    }
+                    Kind::CacheAccessFailed => "Tor runtime initialization failed: cache access",
+                    Kind::CacheCorrupted => "Tor runtime initialization failed: cache corruption",
+                    Kind::KeystoreAccessFailed => {
+                        "Tor runtime initialization failed: keystore access"
+                    }
+                    Kind::KeystoreCorrupted => {
+                        "Tor runtime initialization failed: keystore corruption"
+                    }
+                    Kind::LocalResourceAlreadyInUse => {
+                        "Tor runtime initialization failed: resource already in use"
+                    }
+                    Kind::LocalResourceExhausted => {
+                        "Tor runtime initialization failed: resource exhausted"
+                    }
+                    Kind::InvalidConfig => {
+                        "Tor runtime initialization failed: invalid configuration"
+                    }
+                    Kind::NoHomeDirectory => "Tor runtime initialization failed: home unavailable",
+                    Kind::FeatureDisabled => "Tor runtime initialization failed: feature disabled",
+                    Kind::NotImplemented => "Tor runtime initialization failed: not implemented",
+                    Kind::ReactorShuttingDown => {
+                        "Tor runtime initialization failed: reactor shutdown"
+                    }
+                    Kind::ArtiShuttingDown => "Tor runtime initialization failed: client shutdown",
+                    Kind::BadApiUsage => "Tor runtime initialization failed: API misuse",
+                    Kind::Internal => "Tor runtime initialization failed: internal error",
+                    _ => "Tor runtime initialization failed",
+                };
+                Error::new(crate::ErrorKind::Network, context)
             })?;
         client
             .bootstrap()

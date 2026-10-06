@@ -1,5 +1,6 @@
-// Disposable participants, genuine HTTPS browser -> WebRTC gateway -> Tor.
-import initCtrn from '/browser/pkg/ctrn.js';
+// Disposable participants, genuine HTTPS browser -> Tor, entering through a
+// WebRTC gateway (test networks) or volunteer Snowflake proxies (public).
+import initCtrn, { SnowflakeTransport } from '/browser/pkg/ctrn.js';
 import initFerry from '/ferry/pkg/cfry.js';
 import { FramedStream } from '/ferry/streams.mjs';
 import { createTorJsBackend } from '/browser/tor-streams.mjs';
@@ -14,31 +15,63 @@ export async function runTorRuntimeContract() {
   check(await runtimeVectors() === 6, "controlled lifecycle vectors");
   progress.passed.push("controlled cancellation, pending capacity, deadlines and scoped-key transfer");
   const fixture = await (await fetch('/fixture.json')).json();
-  check(fixture.arti.vanguards.mode === 'full', 'full vanguards');
+  const privateNetwork = fixture.testOnly === true;
+  check(privateNetwork || fixture.testOnly === false, 'explicit fixture network');
+  if (privateNetwork) check(fixture.arti.vanguards.mode === 'full', 'full vanguards');
+  const snowflake = fixture.snowflake === true;
+  check(!snowflake || (!privateNetwork && fixture.gateway === undefined), 'Snowflake only on the public network, without a gateway');
+  if (snowflake) {
+    progress.stage = 'Snowflake non-bridge refusal';
+    const transport = SnowflakeTransport.torProject();
+    try {
+      for (const target of [fixture.nonRelayCanary, '203.0.113.1:9']) {
+        let refused = false;
+        try { (await transport.connect(target)).close(); }
+        catch (error) { refused = error === 'ctrn:Unavailable'; }
+        check(refused, 'Snowflake refuses addresses that are not configured bridges');
+      }
+    } finally { transport.close(); transport.free(); }
+    progress.passed.push('Snowflake transport refuses every non-bridge address before any network use');
+  } else {
   progress.stage = 'non-relay gateway rejection';
   const gateway = new implementation.KpsGateway(fixture.gateway);
-  let rejected = false;
-  try { const io = await gateway.connect(fixture.nonRelayCanary, {signal: AbortSignal.timeout(15_000)}); io.close(); }
-  catch (error) { rejected = String(error) === `Error: CONNECT ${fixture.nonRelayCanary}: 403 target is not an advertised Tor relay`; }
-  finally { gateway.close(); }
-  check(rejected, 'non-relay exact 403');
+  const refuse = async (target, reason) => {
+    let rejected = false;
+    try { const io = await gateway.connect(target, {signal: AbortSignal.timeout(15_000)}); io.close(); }
+    catch (error) { rejected = String(error) === `Error: CONNECT ${target}: 403 ${reason}`; }
+    check(rejected, 'gateway exact 403 before TCP');
+  };
+  try {
+    await refuse(fixture.nonRelayCanary, privateNetwork
+      ? 'target is not an advertised Tor relay' : 'connections to local addresses are forbidden');
+    // Reserved documentation address cannot be a public Tor relay. This checks
+    // the allowlist independently of the public gateway's local-address ban.
+    if (!privateNetwork) await refuse('203.0.113.1:9', 'target is not an advertised Tor relay');
+  } finally { gateway.close(); }
   progress.passed.push('actual KPS rejects non-relay before TCP connect');
+  }
   // This fixture-only capability injects the private authorities. Production
   // factory options cannot inject Tor network configuration.
   class PrivateClient extends implementation.TorClient {
     constructor(options) { super({...options, testNetwork: JSON.stringify(fixture.arti)}); }
   }
   const nodes = [], listeners = [], frames = [];
+  const seeds = new Map();
+  const seed = index => {
+    if (!seeds.has(index)) seeds.set(index, privateNetwork
+      ? new Uint8Array(32).fill(index) : crypto.getRandomValues(new Uint8Array(32)));
+    return seeds.get(index).slice();
+  };
   const make = async (index) => {
-    const n = await createTorJsBackend({gateway: fixture.gateway,
+    const n = await createTorJsBackend({...(snowflake ? {snowflake: true} : {gateway: fixture.gateway}),
       scope: new Uint8Array(32).fill(index),
       identity: {onionKey: async scope => {
         check(scope.length === 32 && scope.every(x => x === index), 'scope key capability');
-        return new Uint8Array(32).fill(index);
+        return seed(index);
       }},
-      storage: new implementation.storage.MemoryStorage(), bootstrapDeadlineMs: 360_000,
+      storage: new implementation.storage.MemoryStorage(), bootstrapDeadlineMs: privateNetwork ? 360_000 : 600_000,
       operationDeadlineMs: 60_000, maximumStreams: 8,
-      load: async () => ({...implementation, TorClient: PrivateClient})});
+      load: async () => privateNetwork ? {...implementation, TorClient: PrivateClient} : implementation});
     nodes.push(n); return n;
   };
   try {
@@ -80,16 +113,47 @@ export async function runTorRuntimeContract() {
     check(failed, 'no fallback after loss');
     progress.passed.push('loss closes reads, accept and dial without direct fallback');
     progress.stage = 'restart with independent runtime';
+    // A real restart: the previous runtime and its service are gone first.
+    la.close(); listeners.splice(listeners.indexOf(la), 1);
+    a.stop(); nodes.splice(nodes.indexOf(a), 1);
     const fresh = await make(1), lf = await fresh.listen(); listeners.push(lf);
     check(same(lf.address.bytes, la.address.bytes), 'Vault scope identity survives runtime restart');
-    const accepting = lf.accept(), io = await b.dial(lf.address);
-    const fi = new FramedStream(io, options), fj = new FramedStream(await accepting, options);
-    frames.push(fi, fj);
-    await fi.sendFrame(new Uint8Array([9, 8, 7]));
-    check(same(await fj.nextFrame(), new Uint8Array([9, 8, 7])), 'restart frame');
+    // Peers retry the whole exchange while the restarted service's new
+    // descriptor propagates, within a bounded window (public directories take
+    // minutes). Every failed attempt is recorded with its error.
+    const exchangeUntil = Date.now() + (privateNetwork ? 60_000 : 300_000);
+    progress.restartAttempts = [];
+    let accepting = lf.accept();
+    for (;;) {
+      let fi, fj;
+      try {
+        const io = await b.dial(lf.address);
+        const incoming = await accepting;
+        accepting = lf.accept();
+        fi = new FramedStream(io, options); fj = new FramedStream(incoming, options);
+        frames.push(fi, fj);
+        await fi.sendFrame(new Uint8Array([9, 8, 7]));
+        check(same(await fj.nextFrame(), new Uint8Array([9, 8, 7])), 'restart frame');
+        progress.restartAttempts.push({at: Date.now(), ok: true});
+        break;
+      } catch (error) {
+        progress.restartAttempts.push({at: Date.now(), ok: false, error: String(error).slice(0, 200)});
+        fi?.cancel(); fj?.cancel();
+        if (Date.now() > exchangeUntil) throw error;
+        await new Promise(resolve => setTimeout(resolve, 15_000));
+      }
+    }
     progress.passed.push('fresh runtime restores scoped onion identity and exchanges frames');
     check((await (await fetch('/__canary')).json()).connections === 0, 'zero direct canary connections');
     progress.stage = 'passed';
     return progress;
-  } finally { for (const frame of frames) frame.cancel(); for (const l of listeners) l.close(); for (const n of nodes) n.stop(); }
+  } catch (error) {
+    progress.error = String(error?.stack ?? error).slice(0, 2000);
+    throw error;
+  } finally {
+    for (const frame of frames) frame.cancel();
+    for (const l of listeners) l.close();
+    for (const n of nodes) n.stop();
+    for (const bytes of seeds.values()) bytes.fill(0);
+  }
 }

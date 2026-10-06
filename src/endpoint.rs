@@ -3,6 +3,8 @@ use crate::Scheme;
 use crate::{Address, Error, ErrorKind};
 use sha3::{Digest, Sha3_256};
 const INVALID: Error = Error::new(ErrorKind::InvalidAddress, "invalid onion endpoint");
+/// NodeInfo extension used only by our Tor backend. No upstream allocation is claimed.
+pub const TOR3: u32 = u32::from_be_bytes(*b"TOR3");
 /// The Tor scheme; contents are interpreted only here.
 pub fn scheme() -> Scheme {
     Scheme::new("tor").expect("constant scheme")
@@ -57,6 +59,26 @@ impl OnionEndpoint {
 }
 
 impl OnionEndpoint {
+    /// Decode our Tor-only NodeInfo extension after the original PeerInfo signature
+    /// has been verified by its owner. Metadata must declare only TOR3; the detail
+    /// is exactly the existing opaque endpoint, with no alternate address format.
+    /// This validates endpoint semantics, not peer identity or reachability.
+    pub fn from_node_info(
+        protocol: u32,
+        outbound_protocols: &[u32],
+        address_types: &[u32],
+        detail: &[u8],
+    ) -> Result<Self, Error> {
+        if protocol != TOR3
+            || outbound_protocols != [TOR3]
+            || address_types != [TOR3]
+            || detail.len() != 65
+        {
+            return Err(INVALID);
+        }
+        Self::from_address(&Address::new(scheme(), detail.to_vec())?)
+    }
+
     /// Version 1 opaque address: version byte, big-endian port, exact host bytes.
     pub fn address(&self) -> Address {
         let mut bytes = vec![1];

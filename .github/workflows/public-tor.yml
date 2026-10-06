@@ -1,0 +1,119 @@
+name: public-tor
+on:
+  push:
+    branches: [experiment/public-tor, experiment/public-browser]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: public-tor
+  cancel-in-progress: false
+  queue: max
+env:
+  CARGO_BUILD_JOBS: 2
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_TERM_COLOR: always
+jobs:
+  public-transport:
+    name: ${{ github.ref_name == 'experiment/public-browser' && 'resolve' || 'public-transport' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        components: rustfmt, clippy
+    - name: Validate then resolve one reproducible snapshot
+      run: |
+        python3 .github/check-first-party.py
+        bash .ci/resolve.sh
+        python3 .github/check-first-party.py
+        rustc --version > public-resolver.txt
+        cargo --version >> public-resolver.txt
+        sha256sum Cargo.lock >> public-resolver.txt
+    - name: Keep the already tested native inputs unchanged for browser followups
+      if: github.ref_name == 'experiment/public-browser'
+      run: |
+        git fetch --depth=1 origin 54571dbe889fc1bb20183898ae78eb9f8b7661cf
+        git diff --exit-code 54571dbe889fc1bb20183898ae78eb9f8b7661cf -- Cargo.toml Cargo.lock src examples/public_network.rs
+    - uses: actions/upload-artifact@v7
+      with:
+        name: public-resolved-lock
+        path: |
+          Cargo.lock
+          cfry-Cargo.lock
+          public-resolver.txt
+    - uses: Swatinem/rust-cache@v2
+      with:
+        cache-on-failure: true
+    - run: cargo fmt --all --check
+      if: github.ref_name != 'experiment/public-browser'
+    - run: cargo clippy --locked --example public_network -- -D warnings
+      if: github.ref_name != 'experiment/public-browser'
+    - run: cargo build --locked --example public_network
+      if: github.ref_name != 'experiment/public-browser'
+    - name: Actual native public onions
+      if: github.ref_name != 'experiment/public-browser'
+      run: |
+        set -o pipefail
+        timeout 26m target/debug/examples/public_network 2>&1 | tee public-contract.txt
+    - uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: public-tor-evidence
+        path: |
+          public-contract.txt
+          public-resolver.txt
+          Cargo.lock
+        retention-days: 7
+  public-browser:
+    needs: public-transport
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+    - uses: actions/download-artifact@v8
+      with:
+        name: public-resolved-lock
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 22
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: wasm32-unknown-unknown
+    - uses: Swatinem/rust-cache@v2
+      with:
+        cache-on-failure: true
+    - uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/torjs-target
+        key: browser-torjs-65bb21d-arti-2be5b51-v1
+    - run: python3 .github/check-first-party.py
+    - name: Build the production browser service stage
+      env:
+        TOR_BROWSER_STAGE: service
+      run: bash .ci/browser-build.sh
+    - name: Actual HTTPS browser over public Tor
+      run: |
+        openssl req -x509 -newkey rsa:2048 -nodes -keyout "$RUNNER_TEMP/https.key" -out "$RUNNER_TEMP/https.pem" -days 1 -subj '/CN=localhost' -addext 'subjectAltName=IP:127.0.0.1' 2>/dev/null
+        export HTTPS_KEY="$RUNNER_TEMP/https.key" HTTPS_CERT="$RUNNER_TEMP/https.pem"
+        export BROWSER_BIN="$(command -v google-chrome)"
+        export CI_COMMIT_SHA="$GITHUB_SHA"
+        export PUBLIC_BROWSER_EVIDENCE="$RUNNER_TEMP/public-browser-evidence"
+        python3 .ci/public-browser.py
+    - uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: public-browser-evidence
+        path: |
+          ${{ runner.temp }}/public-browser-evidence
+          Cargo.lock
+          cfry-Cargo.lock
+          public-resolver.txt
+        retention-days: 7
