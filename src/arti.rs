@@ -226,26 +226,35 @@ impl<R: Runtime> ArtiListener<R> {
             ))
         }
     }
+    // Upstream handle_rend_requests isolates ClientError to one client.
+    // Preserve that boundary with our own finite admission and time bounds.
+    async fn client_request<T, E>(
+        &mut self,
+        request: impl std::future::Future<Output = Result<T, E>>,
+    ) -> Option<T> {
+        self.runtime
+            .timeout(Duration::from_secs(30), request)
+            .await
+            .ok()?
+            .ok()
+    }
     async fn admit<S, E>(
         &mut self,
         handshake: impl std::future::Future<Output = Result<S, E>>,
-    ) -> Result<bool, Error>
+    ) -> bool
     where
         S: Stream<Item = StreamRequest> + Send + 'static,
     {
         // Admission owns both capacity and the upstream handshake deadline.
         // A full queue does not even poll the handshake or allocate its timer.
         if self.circuits.len() >= 32 {
-            return Ok(false);
+            return false;
         }
-        let requests = self
-            .runtime
-            .timeout(Duration::from_secs(30), handshake)
-            .await
-            .map_err(|_| crate::TIMEOUT)?
-            .map_err(|_| NETWORK)?;
+        let Some(requests) = self.client_request(handshake).await else {
+            return false;
+        };
         self.circuits.push(Box::pin(requests));
-        Ok(true)
+        true
     }
 }
 impl<R: Runtime> Drop for ArtiListener<R> {
@@ -288,31 +297,22 @@ impl<R: Runtime> Listener for ArtiListener<R> {
                         crate::ErrorKind::Closed,
                         "Tor onion requests closed",
                     ))?;
-                    self.admit(rend.accept()).await?;
+                    self.admit(rend.accept()).await;
                     continue;
                 }
             };
             if !accepts_request(request.request()) {
-                self.runtime
-                    .timeout(
-                        Duration::from_secs(30),
-                        request.reject(End::new_with_reason(EndReason::DONE)),
-                    )
-                    .await
-                    .map_err(|_| crate::TIMEOUT)?
-                    .map_err(|_| NETWORK)?;
+                let _ = self
+                    .client_request(request.reject(End::new_with_reason(EndReason::DONE)))
+                    .await;
                 continue;
             }
-            return Ok(Box::new(
-                self.runtime
-                    .timeout(
-                        Duration::from_secs(30),
-                        request.accept(Connected::new_empty()),
-                    )
-                    .await
-                    .map_err(|_| crate::TIMEOUT)?
-                    .map_err(|_| NETWORK)?,
-            ));
+            if let Some(stream) = self
+                .client_request(request.accept(Connected::new_empty()))
+                .await
+            {
+                return Ok(Box::new(stream));
+            }
         }
         Err(LIMIT)
     }

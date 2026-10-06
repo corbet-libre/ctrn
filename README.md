@@ -53,3 +53,10 @@ implementation setting and remains under scope review, not a newly decided polic
 
 [Contract](docs/CONTRACT.md) describes API, states and current validation scope.
 LGPL-3.0-only WITH LGPL-3.0-linking-exception; see [LICENSE.md](LICENSE.md).
+
+Incoming client failures follow Arti 0.46's `tor_hsservice::handle_rend_requests`
+([upstream helper](https://docs.rs/tor-hsservice/0.46.0/tor_hsservice/fn.handle_rend_requests.html)):
+a failed handshake is discarded without ending the onion listener. The same
+boundary applies to stream acceptance/rejection. Our 32-circuit admission cap,
+30-second request deadline, 64-event work bound, per-dial isolation, and terminal
+service shutdown remain enforced.

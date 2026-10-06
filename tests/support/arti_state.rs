@@ -65,7 +65,7 @@ fn an_onion_listener_never_accepts_dns_lookup_cells() {
 }
 
 #[tokio::test]
-async fn full_circuit_queue_refuses_before_polling_and_reuses_closed_slots() {
+async fn failed_clients_release_admission_and_full_queues_refuse_without_polling() {
     use futures::FutureExt;
     let mut listener = ArtiListener {
         runtime: TokioRustlsRuntime::current().unwrap(),
@@ -81,17 +81,13 @@ async fn full_circuit_queue_refuses_before_polling_and_reuses_closed_slots() {
     };
     let (sender, receiver) = futures::channel::oneshot::channel::<Requests<StreamRequest>>();
     drop(sender);
-    assert!(
-        matches!(listener.admit(receiver).await, Err(error) if error.kind()==crate::ErrorKind::Network)
-    );
+    assert!(!listener.admit(receiver).await);
     assert!(listener.circuits.is_empty());
     // Use the actual runtime timer and an open upstream channel. Tokio advances
     // suspended time; no wall-clock delay or synthetic domain result is needed.
     tokio::time::pause();
     let (_sender, receiver) = futures::channel::oneshot::channel::<Requests<StreamRequest>>();
-    assert!(
-        matches!(listener.admit(receiver).await, Err(error) if error.kind()==crate::ErrorKind::Timeout)
-    );
+    assert!(!listener.admit(receiver).await);
     assert!(listener.circuits.is_empty());
     let mut senders = Vec::new();
     for _ in 0..32 {
@@ -100,7 +96,6 @@ async fn full_circuit_queue_refuses_before_polling_and_reuses_closed_slots() {
             listener
                 .admit(async { Ok::<_, std::convert::Infallible>(receiver) })
                 .await
-                .unwrap()
         );
         senders.push(sender);
     }
@@ -109,7 +104,7 @@ async fn full_circuit_queue_refuses_before_polling_and_reuses_closed_slots() {
             panic!("full admission must not poll the upstream handshake")
         },
     );
-    assert!(!listener.admit(refused).await.unwrap());
+    assert!(!listener.admit(refused).await);
     drop(senders.pop());
     assert!(listener.circuits.next().now_or_never().is_none());
     assert_eq!(listener.circuits.len(), 31);
@@ -118,7 +113,6 @@ async fn full_circuit_queue_refuses_before_polling_and_reuses_closed_slots() {
         listener
             .admit(async { Ok::<_, std::convert::Infallible>(receiver) })
             .await
-            .unwrap()
     );
     drop(sender);
     drop(senders);
