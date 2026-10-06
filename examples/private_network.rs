@@ -214,6 +214,14 @@ async fn network() -> Result<(), Box<dyn std::error::Error>> {
 }
 #[tokio::main]
 async fn main() {
+    // Fixture-only failure categories: static phase + kind on stderr, every
+    // other target off. The existing stderr contract capture keeps working.
+    let _ = tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .without_time()
+        .with_env_filter("off,ctrn::arti_init=warn")
+        .try_init();
     std::panic::set_hook(Box::new(|info| {
         eprintln!(
             "private Tor assertion failed at fixture line {}",

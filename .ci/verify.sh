@@ -66,8 +66,38 @@ rustup run nightly cargo llvm-cov --version
   export PATH="$CARGO_HOME/bin:$PATH"
   export RUSTC="$(rustup which --toolchain nightly rustc)"
   export CARGO="$(rustup which --toolchain nightly cargo)"
-  bash .ci/tor-tools.sh
-  bash .ci/native-coverage.sh
+  echo 'ctrn:stage=tor-tools'
+  if bash .ci/tor-tools.sh; then
+    echo 'ctrn:tor-tools=ok'
+  else
+    rc=$?
+    echo "ctrn:tor-tools=failed rc=$rc" >&2
+    exit "$rc"
+  fi
+  echo 'ctrn:stage=native-coverage'
+  # Job-local coverage target (ctrn carries warm coverage; without scoping,
+  # its target dir embeds this checkout path for the next job). Dedicated
+  # standalone subshell under standard set -e (NOT an if condition, where
+  # errexit would be suppressed); temp allocated by separate assignment with
+  # fail-closed handling, verified outside the worktree, cleaned by this
+  # caller. tor-tools.sh stays outside the coverage target. The child
+  # native-coverage.sh keeps its own `trap report EXIT`, which necessarily
+  # runs before this parent trap: the child process must exit (reports done)
+  # before `bash` returns here.
+  coverage_rc=0
+  (
+    coverage_target="$(mktemp -d "${RUNNER_TEMP:-/tmp}/ctrn-coverage-XXXXXX")" || exit 2
+    test -n "$coverage_target" || exit 2
+    case "$coverage_target" in "$PWD"/*) echo 'ctrn: coverage temp inside worktree, refusing' >&2; exit 2;; esac
+    trap 'rm -rf -- "$coverage_target"' EXIT
+    export CARGO_TARGET_DIR="$coverage_target"
+    bash .ci/native-coverage.sh
+  ) || coverage_rc=$?
+  if [ "$coverage_rc" -ne 0 ]; then
+    echo "ctrn:native-coverage=failed rc=$coverage_rc" >&2
+    exit "$coverage_rc"
+  fi
+  echo 'ctrn:native-coverage=ok'
 )
 
 cargo metadata --locked --format-version 1 > /dev/null

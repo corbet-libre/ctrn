@@ -1,5 +1,9 @@
 //! Real Arti configuration and stopped-runtime refusals; no Tor bootstrap here.
+//! Failure categories also surface as static tracing events (see
+//! support/arti_init_log.rs); the asserted ctrn contexts stay exact.
 #![cfg(all(feature = "arti", not(target_arch = "wasm32")))]
+#[path = "support/arti_init_log.rs"]
+mod arti_init_log;
 use ctrn::{
     Network, Scope,
     arti::{ArtiNetwork, Directories, Identity},
@@ -14,6 +18,7 @@ impl Identity for NoAuthority {
 }
 #[tokio::test]
 async fn storage_must_be_absolute_separate_and_stopped_runtime_cannot_dial() {
+    arti_init_log::init();
     let base = tempfile::tempdir().unwrap();
     let runtime = TokioRustlsRuntime::current().unwrap();
     for (state, cache) in [
@@ -51,6 +56,7 @@ async fn storage_must_be_absolute_separate_and_stopped_runtime_cannot_dial() {
 
 #[tokio::test]
 async fn unusable_arti_storage_fails_before_bootstrap_or_identity_use() {
+    arti_init_log::init();
     let _ = rustls::crypto::ring::default_provider().install_default();
     let base = tempfile::tempdir().unwrap();
     let blocked = base.path().join("not-a-directory");
@@ -71,7 +77,9 @@ async fn unusable_arti_storage_fails_before_bootstrap_or_identity_use() {
     )
     .await
     .unwrap();
-    assert_eq!(result.unwrap_err().kind(), ctrn::ErrorKind::Network);
+    let error = result.unwrap_err();
+    assert_eq!(error.kind(), ctrn::ErrorKind::Network);
+    assert_eq!(error.context(), "Tor runtime initialization failed");
     assert!(!network.ready());
     network.stop();
     assert!(network.listen().await.is_err());
@@ -80,6 +88,7 @@ async fn unusable_arti_storage_fails_before_bootstrap_or_identity_use() {
 #[cfg(unix)]
 #[tokio::test]
 async fn corrupted_guard_state_refuses_bootstrap_without_requesting_identity() {
+    arti_init_log::init();
     use std::os::unix::fs::PermissionsExt;
     let _ = rustls::crypto::ring::default_provider().install_default();
     let base = tempfile::tempdir().unwrap();
@@ -109,7 +118,32 @@ async fn corrupted_guard_state_refuses_bootstrap_without_requesting_identity() {
     .unwrap()
     .unwrap_err();
     assert_eq!(error.kind(), ctrn::ErrorKind::Network);
+    // Guard state is loaded at bootstrap, so corrupt guard data refuses in the
+    // bootstrap phase, before any identity use. The exact phase label is
+    // operator diagnostics: it must name the real refusal phase.
     assert_eq!(error.context(), "Tor bootstrap failed");
     assert!(!network.ready());
+    // Refusal is deterministic and stores no half-initialized client: a second
+    // start fails identically, and dial/listen prove no live client remains
+    // before the runtime is stopped idempotently.
+    let repeat = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        network.start(&Scope([1; 32])),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert_eq!(repeat.kind(), ctrn::ErrorKind::Network);
+    assert_eq!(repeat.context(), "Tor bootstrap failed");
+    assert!(!network.ready());
+    let endpoint = ctrn::OnionEndpoint::parse(
+        "a4dqobyha4dqobyha4dqobyha4dqobyha4dqobyha4dqobyha4dwc6ad.onion",
+        443,
+    )
+    .unwrap();
+    assert!(network.dial(&endpoint).await.is_err());
+    assert!(network.listen().await.is_err());
     network.stop();
+    network.stop();
+    assert!(!network.ready());
 }

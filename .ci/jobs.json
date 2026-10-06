@@ -1,9 +1,33 @@
 {
   "schema": 1,
   "generator": "ccid render v1",
-  "tool_revision": "81ebac8e86e20bc93b69d5e912bbcb0c0d036d58",
-  "manifest_sha256": "60901b19274e0e5bb5ed7aa856d64c66920e298ce8d0f24f1fb4c11045433444",
+  "tool_revision": "77a5ac18542750de020ebf753d22c3200530282b",
+  "manifest_sha256": "066b1b1bbfdca288c5d947b520df8f81a5033155e878354661ed5271169653de",
   "jobs": {
+    "private-network": {
+      "job": "private-network",
+      "scheduler": "crow",
+      "checks": [
+        "private-network"
+      ],
+      "workflow": "tor-private",
+      "command": [
+        "bash",
+        ".ci/run-cached.sh"
+      ]
+    },
+    "snowflake-browser": {
+      "job": "snowflake-browser",
+      "scheduler": "crow",
+      "checks": [
+        "snowflake-browser"
+      ],
+      "workflow": "tor-snowflake",
+      "command": [
+        "bash",
+        ".ci/run-cached.sh"
+      ]
+    },
     "verify": {
       "job": "verify",
       "scheduler": "crow",

@@ -8,7 +8,7 @@ use arti_client::{BootstrapBehavior, TorClient, TorClientConfig, config::TorClie
 use futures::{Stream, StreamExt, stream::SelectAll};
 use safelog::DisplayRedacted;
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     pin::Pin,
     sync::{
         Arc, Mutex, Weak,
@@ -96,25 +96,224 @@ impl<R: Runtime> ArtiNetwork<R> {
         crate::locking::recover(&self.client).clone().ok_or(NETWORK)
     }
 }
+
+/// Search an error source chain for the pinned storage-permission error.
+/// Bounded traversal; returns the first `fs_mistrust::Error` found.
+fn mistrust_source<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a fs_mistrust::Error> {
+    let mut current = Some(error);
+    for _ in 0..32 {
+        let next = current?;
+        if let Some(found) = next.downcast_ref::<fs_mistrust::Error>() {
+            return Some(found);
+        }
+        current = next.source();
+    }
+    None
+}
+
+/// Classify a storage-permission error into a bounded diagnostic. Every field
+/// is a static label or boolean: never paths, owners, modes, addresses, keys,
+/// Display, or Debug text. Bit booleans report refused group/other
+/// read/write/execute bits from the checker's refused-bits field (current
+/// mode bits are never reported).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StorageDiag {
+    /// Fixed refusal category (see `classify_mistrust`).
+    category: &'static str,
+    /// Structural class of the refused path (see `classify_refused_path`).
+    path_class: &'static str,
+    /// Refused group/other read/write/execute bits.
+    group_read: bool,
+    group_write: bool,
+    group_exec: bool,
+    other_read: bool,
+    other_write: bool,
+    other_exec: bool,
+    /// The refused path is owned by an untrusted user.
+    owner_differs: bool,
+}
+
+/// Classify a refused path without logging it. Leaf names identify the
+/// configured storage roots; otherwise the path is located structurally
+/// against the filesystem root, the system temp dir, and this process's
+/// scratch root (`$TMPDIR`). Comparison only — the path itself is never
+/// emitted.
+fn classify_refused_path(path: &Path) -> &'static str {
+    if let Some(leaf) = path.file_name().and_then(|name| name.to_str()) {
+        if leaf == "state" {
+            return "leaf-state";
+        }
+        if leaf == "cache" {
+            return "leaf-cache";
+        }
+    }
+    if path == Path::new("/") {
+        return "filesystem-root";
+    }
+    let scratch = std::env::temp_dir();
+    if path == scratch {
+        return "scratch-root";
+    }
+    if path.starts_with(&scratch) {
+        return "scratch-descendant";
+    }
+    if path == Path::new("/tmp") {
+        return "system-temp";
+    }
+    "outside-scratch"
+}
+
+/// Classify a storage-permission error. Variant coverage follows the pinned
+/// checker: `BadPermission` carries (path, current mode, refused bits) — the
+/// refused-bits field is what the checker's own suite pins (`0o777` refused
+/// as `0o022`) — and `BadOwner` carries the untrusted uid. I/O-shaped
+/// variants map to `mistrust-io` with the available path classified; the
+/// non-exhaustive tail maps to `mistrust-other`.
+fn classify_mistrust(error: &fs_mistrust::Error) -> StorageDiag {
+    for inner in error.errors() {
+        match inner {
+            fs_mistrust::Error::BadPermission(path, _, bad) => {
+                return StorageDiag {
+                    category: "mistrust-bad-permission",
+                    path_class: classify_refused_path(path),
+                    group_read: *bad & 0o040 != 0,
+                    group_write: *bad & 0o020 != 0,
+                    group_exec: *bad & 0o010 != 0,
+                    other_read: *bad & 0o004 != 0,
+                    other_write: *bad & 0o002 != 0,
+                    other_exec: *bad & 0o001 != 0,
+                    owner_differs: false,
+                };
+            }
+            fs_mistrust::Error::BadOwner(path, _) => {
+                return StorageDiag {
+                    category: "mistrust-bad-owner",
+                    path_class: classify_refused_path(path),
+                    group_read: false,
+                    group_write: false,
+                    group_exec: false,
+                    other_read: false,
+                    other_write: false,
+                    other_exec: false,
+                    owner_differs: true,
+                };
+            }
+            fs_mistrust::Error::NotFound(path)
+            | fs_mistrust::Error::CouldNotInspect(path, _)
+            | fs_mistrust::Error::BadType(path) => {
+                return StorageDiag {
+                    category: "mistrust-io",
+                    path_class: classify_refused_path(path),
+                    group_read: false,
+                    group_write: false,
+                    group_exec: false,
+                    other_read: false,
+                    other_write: false,
+                    other_exec: false,
+                    owner_differs: false,
+                };
+            }
+            fs_mistrust::Error::Io { filename, .. } => {
+                return StorageDiag {
+                    category: "mistrust-io",
+                    path_class: classify_refused_path(filename),
+                    group_read: false,
+                    group_write: false,
+                    group_exec: false,
+                    other_read: false,
+                    other_write: false,
+                    other_exec: false,
+                    owner_differs: false,
+                };
+            }
+            _ => {}
+        }
+    }
+    StorageDiag {
+        category: "mistrust-other",
+        path_class: "unknown",
+        group_read: false,
+        group_write: false,
+        group_exec: false,
+        other_read: false,
+        other_write: false,
+        other_exec: false,
+        owner_differs: false,
+    }
+}
+
+/// Bounded create-phase diagnostic for a storage refusal. Uses the exact
+/// checker error when the failure source chain exposes it; otherwise reports
+/// the fixed `mistrust-source-unavailable` category. No filesystem I/O, no
+/// product state.
+fn diagnose_create_failure(error: &(dyn std::error::Error + 'static)) -> StorageDiag {
+    match mistrust_source(error) {
+        Some(mistrust) => classify_mistrust(mistrust),
+        None => StorageDiag {
+            category: "mistrust-source-unavailable",
+            path_class: "unknown",
+            group_read: false,
+            group_write: false,
+            group_exec: false,
+            other_read: false,
+            other_write: false,
+            other_exec: false,
+            owner_differs: false,
+        },
+    }
+}
 #[async_trait]
 impl<R: Runtime> Network for ArtiNetwork<R> {
     async fn start(&self, scope: &Scope) -> Result<(), Error> {
         // Node serializes this lifecycle; each restart gets a fresh memory key store.
+        // Failure categories are emitted as static tracing fields only (phase +
+        // upstream kind); the returned ctrn Error keeps its exact static context.
         let client = TorClient::with_runtime(self.runtime.clone())
             .config(self.config.clone())
             .bootstrap_behavior(BootstrapBehavior::Manual)
             .create_unbootstrapped_async()
             .await
-            .map_err(|_| {
+            .map_err(|error| {
+                tracing::event!(
+                    target: "ctrn::arti_init",
+                    tracing::Level::WARN,
+                    phase = "create",
+                    kind = ?tor_error::HasKind::kind(&error),
+                );
+                // Bounded storage diagnostic on the same target: static labels
+                // and booleans only, never paths or modes. The existing event
+                // above is byte-identical.
+                let diag = diagnose_create_failure(&error);
+                tracing::event!(
+                    target: "ctrn::arti_init",
+                    tracing::Level::WARN,
+                    phase = "create",
+                    storage_diag = diag.category,
+                    path_class = diag.path_class,
+                    diag_group_read = diag.group_read,
+                    diag_group_write = diag.group_write,
+                    diag_group_exec = diag.group_exec,
+                    diag_other_read = diag.other_read,
+                    diag_other_write = diag.other_write,
+                    diag_other_exec = diag.other_exec,
+                    diag_owner_differs = diag.owner_differs,
+                );
                 Error::new(
                     crate::ErrorKind::Network,
                     "Tor runtime initialization failed",
                 )
             })?;
-        client
-            .bootstrap()
-            .await
-            .map_err(|_| Error::new(crate::ErrorKind::Network, "Tor bootstrap failed"))?;
+        client.bootstrap().await.map_err(|error| {
+            tracing::event!(
+                target: "ctrn::arti_init",
+                tracing::Level::WARN,
+                phase = "bootstrap",
+                kind = ?tor_error::HasKind::kind(&error),
+            );
+            Error::new(crate::ErrorKind::Network, "Tor bootstrap failed")
+        })?;
         *crate::locking::recover(&self.scope) = Some(scope.clone());
         *crate::locking::recover(&self.client) = Some(client);
         Ok(())
@@ -226,26 +425,35 @@ impl<R: Runtime> ArtiListener<R> {
             ))
         }
     }
+    // Upstream handle_rend_requests isolates ClientError to one client.
+    // Preserve that boundary with our own finite admission and time bounds.
+    async fn client_request<T, E>(
+        &mut self,
+        request: impl std::future::Future<Output = Result<T, E>>,
+    ) -> Option<T> {
+        self.runtime
+            .timeout(Duration::from_secs(30), request)
+            .await
+            .ok()?
+            .ok()
+    }
     async fn admit<S, E>(
         &mut self,
         handshake: impl std::future::Future<Output = Result<S, E>>,
-    ) -> Result<bool, Error>
+    ) -> bool
     where
         S: Stream<Item = StreamRequest> + Send + 'static,
     {
         // Admission owns both capacity and the upstream handshake deadline.
         // A full queue does not even poll the handshake or allocate its timer.
         if self.circuits.len() >= 32 {
-            return Ok(false);
+            return false;
         }
-        let requests = self
-            .runtime
-            .timeout(Duration::from_secs(30), handshake)
-            .await
-            .map_err(|_| crate::TIMEOUT)?
-            .map_err(|_| NETWORK)?;
+        let Some(requests) = self.client_request(handshake).await else {
+            return false;
+        };
         self.circuits.push(Box::pin(requests));
-        Ok(true)
+        true
     }
 }
 impl<R: Runtime> Drop for ArtiListener<R> {
@@ -288,31 +496,22 @@ impl<R: Runtime> Listener for ArtiListener<R> {
                         crate::ErrorKind::Closed,
                         "Tor onion requests closed",
                     ))?;
-                    self.admit(rend.accept()).await?;
+                    self.admit(rend.accept()).await;
                     continue;
                 }
             };
             if !accepts_request(request.request()) {
-                self.runtime
-                    .timeout(
-                        Duration::from_secs(30),
-                        request.reject(End::new_with_reason(EndReason::DONE)),
-                    )
-                    .await
-                    .map_err(|_| crate::TIMEOUT)?
-                    .map_err(|_| NETWORK)?;
+                let _ = self
+                    .client_request(request.reject(End::new_with_reason(EndReason::DONE)))
+                    .await;
                 continue;
             }
-            return Ok(Box::new(
-                self.runtime
-                    .timeout(
-                        Duration::from_secs(30),
-                        request.accept(Connected::new_empty()),
-                    )
-                    .await
-                    .map_err(|_| crate::TIMEOUT)?
-                    .map_err(|_| NETWORK)?,
-            ));
+            if let Some(stream) = self
+                .client_request(request.accept(Connected::new_empty()))
+                .await
+            {
+                return Ok(Box::new(stream));
+            }
         }
         Err(LIMIT)
     }
@@ -346,3 +545,134 @@ impl Clock for TokioClock {
 #[cfg(test)]
 #[path = "../tests/support/arti_state.rs"]
 mod state_tests;
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::*;
+
+    fn permission(path: PathBuf, mode: u32, bad: u32) -> fs_mistrust::Error {
+        fs_mistrust::Error::BadPermission(path, mode, bad)
+    }
+
+    fn refused() -> StorageDiag {
+        StorageDiag {
+            category: "mistrust-bad-permission",
+            path_class: "scratch-descendant",
+            group_read: false,
+            group_write: false,
+            group_exec: false,
+            other_read: true,
+            other_write: false,
+            other_exec: true,
+            owner_differs: false,
+        }
+    }
+
+    #[test]
+    fn refused_bits_classify_to_read_write_execute_booleans() {
+        // Other read+exec, no group bits: the 149/31 worker shape.
+        let probed = std::env::temp_dir().join("probe-nodes");
+        assert_eq!(
+            classify_mistrust(&permission(probed, 0o705, 0o005)),
+            refused()
+        );
+        // Read-only group bits still count as group bits, never as writes.
+        let mut group_only = refused();
+        group_only.path_class = "outside-scratch";
+        group_only.group_read = true;
+        group_only.other_read = false;
+        group_only.other_exec = false;
+        assert_eq!(
+            classify_mistrust(&permission(
+                PathBuf::from("/srv/example/nodes"),
+                0o744,
+                0o040
+            )),
+            group_only
+        );
+    }
+
+    #[test]
+    fn refused_paths_classify_to_static_classes() {
+        let scratch = std::env::temp_dir();
+        assert_eq!(classify_refused_path(&scratch), "scratch-root");
+        assert_eq!(
+            classify_refused_path(&scratch.join("probe-nodes")),
+            "scratch-descendant"
+        );
+        assert_eq!(classify_refused_path(&scratch.join("state")), "leaf-state");
+        assert_eq!(classify_refused_path(&scratch.join("cache")), "leaf-cache");
+        assert_eq!(classify_refused_path(Path::new("/")), "filesystem-root");
+        assert_eq!(
+            classify_refused_path(Path::new("/srv/example/nodes")),
+            "outside-scratch"
+        );
+    }
+
+    #[test]
+    fn owner_and_io_variants_classify_without_values() {
+        let mut owner = refused();
+        owner.category = "mistrust-bad-owner";
+        owner.path_class = "outside-scratch";
+        owner.other_read = false;
+        owner.other_exec = false;
+        owner.owner_differs = true;
+        assert_eq!(
+            classify_mistrust(&fs_mistrust::Error::BadOwner(
+                PathBuf::from("/srv/example/nodes"),
+                1001
+            )),
+            owner
+        );
+        let mut missing = owner;
+        missing.category = "mistrust-io";
+        missing.owner_differs = false;
+        assert_eq!(
+            classify_mistrust(&fs_mistrust::Error::NotFound(PathBuf::from(
+                "/srv/example/nodes"
+            ))),
+            missing
+        );
+    }
+
+    #[test]
+    fn multiple_reports_the_first_inner_error() {
+        let multiple = fs_mistrust::Error::Multiple(vec![
+            Box::new(fs_mistrust::Error::BadOwner(
+                PathBuf::from("/srv/example/nodes"),
+                1001,
+            )),
+            Box::new(permission(
+                std::env::temp_dir().join("probe-nodes"),
+                0o775,
+                0o022,
+            )),
+        ]);
+        let mut first = refused();
+        first.category = "mistrust-bad-owner";
+        first.path_class = "outside-scratch";
+        first.other_read = false;
+        first.other_exec = false;
+        first.owner_differs = true;
+        assert_eq!(classify_mistrust(&multiple), first);
+    }
+
+    #[test]
+    fn unexposed_source_chain_reports_unavailable() {
+        let plain = std::io::Error::new(std::io::ErrorKind::Other, "redacted");
+        assert_eq!(
+            diagnose_create_failure(&plain),
+            StorageDiag {
+                category: "mistrust-source-unavailable",
+                path_class: "unknown",
+                group_read: false,
+                group_write: false,
+                group_exec: false,
+                other_read: false,
+                other_write: false,
+                other_exec: false,
+                owner_differs: false,
+            }
+        );
+    }
+}

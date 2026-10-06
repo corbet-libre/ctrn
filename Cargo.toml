@@ -13,7 +13,7 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 default = ["arti"]
-arti = ["dep:arti-client", "dep:tor-hsservice", "dep:tor-hscrypto", "dep:tor-keymgr", "dep:tor-rtcompat", "dep:tor-proto", "dep:tor-cell", "dep:safelog", "dep:tokio", "dep:tor-config", "dep:tor-guardmgr"]
+arti = ["dep:arti-client", "dep:tor-hsservice", "dep:tor-hscrypto", "dep:tor-keymgr", "dep:tor-rtcompat", "dep:tor-proto", "dep:tor-cell", "dep:safelog", "dep:tokio", "dep:tor-config", "dep:tor-guardmgr", "dep:tracing", "dep:tor-error", "dep:fs-mistrust"]
 
 [dependencies]
 cfry = { git = "https://github.com/corbet-foss/cfry", branch = "main" }
@@ -32,6 +32,9 @@ tor-proto = { version = "0.46", default-features = false, features = ["hs-servic
 tor-config = { version = "0.46", default-features = false, optional = true }
 tor-guardmgr = { version = "0.46", default-features = false, features = ["vanguards"], optional = true }
 tor-cell = { version = "0.46", default-features = false, optional = true }
+tracing = { version = "0.1.44", optional = true }
+tor-error = { version = "0.46", default-features = false, optional = true }
+fs-mistrust = { version = "0.15", optional = true }
 safelog = { version = "0.9", optional = true }
 tokio = { version = "1.47", features = ["time"], optional = true }
 
@@ -49,6 +52,7 @@ tokio-util = { version = "0.7", features = ["compat"] }
 tempfile = "3"
 serde_json = "1"
 tor-llcrypto = "0.46"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

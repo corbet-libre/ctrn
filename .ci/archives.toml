@@ -1,0 +1,22 @@
+schema = 1
+
+# Exact auxiliary sources for the tor-jobs workflow only. The verify job
+# stages no extra objects. Revisions are immutable commits already present in
+# this repository's object database (fetch them before dispatch):
+#   git fetch origin experiment/public-browser
+#   git fetch https://git.corbet.ch/corbet-foss/cfry.git 219611e3dd0c50bbc284bff79f95651453524564
+# The cfry git bundle preserves commit objects because the transitional
+# builder checks the revision out of a local mirror; the product tar is
+# verified and extracted with the existing verify_source instead.
+[archives.stopgap-product]
+revision = "5e31e9d852b166e7d3d1d197b269fba675f3680d"
+archive_variable = "STOPGAP_PRODUCT_SOURCE_ARCHIVE"
+digest_variable = "STOPGAP_PRODUCT_SOURCE_SHA256"
+workflows = ["tor-snowflake"]
+
+[archives.cfry]
+kind = "git-bundle"
+revision = "219611e3dd0c50bbc284bff79f95651453524564"
+archive_variable = "CFRY_SOURCE_BUNDLE"
+digest_variable = "CFRY_SOURCE_SHA256"
+workflows = ["tor-snowflake"]
