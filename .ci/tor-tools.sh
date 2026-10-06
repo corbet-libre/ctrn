@@ -5,8 +5,17 @@ root="$HOME/.cache/ctrn-tools"
 mkdir -p "$root"
 # The cached executable is dynamically linked; each fresh runner needs these
 # runtime libraries even when compilation itself is a cache hit.
-sudo apt-get update -qq
-sudo apt-get install -y --no-install-recommends libevent-dev libssl-dev zlib1g-dev
+# Crow path (job-scoped, no host apt): the Crow runner always provides
+# CI_TOR_LIB_OUT/CI_TOR_LIB_DEV from pinned nix (libevent, openssl, zlib) and
+# executes this script inside the pinned mkShell, so configure finds the
+# headers/libs via the shell environment and no installer runs.
+if [ -n "${CI_TOR_LIB_OUT:-}" ] && [ -n "${CI_TOR_LIB_DEV:-}" ]; then
+  : # Crow: Nix shell already provides libevent/openssl/zlib; nothing to install.
+else
+  # Legacy Ubuntu path (outside Crow only): original GitHub-runner installer.
+  sudo apt-get update -qq
+  sudo apt-get install -y --no-install-recommends libevent-dev libssl-dev zlib1g-dev
+fi
 if ! test -x "$root/bin/tor"; then
   curl -A 'transport-ci/1.0' -fsSL https://dist.torproject.org/tor-0.4.9.12.tar.gz -o "$RUNNER_TEMP/tor.tar.gz"
   printf '%s  %s\n' c0d307c9dcdaee4848a8ca53e9d6c4ec92823e4f30be12790b0fbddfc6515f5b "$RUNNER_TEMP/tor.tar.gz" | sha256sum --check
