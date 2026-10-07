@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.98"
 description = "Bounded Tor onion stream backend for Mesh"
 license = "LGPL-3.0-only WITH LGPL-3.0-linking-exception"
-repository = "https://github.com/corbet-foss/ctrn"
+repository = "https://git.corbet.ch/corbet-foss/ctrn"
 publish = false
 
 [lib]
@@ -16,7 +16,7 @@ default = ["arti"]
 arti = ["dep:arti-client", "dep:tor-hsservice", "dep:tor-hscrypto", "dep:tor-keymgr", "dep:tor-rtcompat", "dep:tor-proto", "dep:tor-cell", "dep:safelog", "dep:tokio", "dep:tor-config", "dep:tor-guardmgr", "dep:tracing", "dep:tor-error", "dep:fs-mistrust"]
 
 [dependencies]
-cfry = { git = "https://github.com/corbet-foss/cfry", branch = "main" }
+cfry = { git = "https://git.corbet.ch/corbet-foss/cfry", branch = "main" }
 async-trait = "0.1"
 futures = "0.3"
 data-encoding = "2.9"

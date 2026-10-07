@@ -141,6 +141,12 @@ struct StorageDiag {
 /// scratch root (`$TMPDIR`). Comparison only — the path itself is never
 /// emitted.
 fn classify_refused_path(path: &Path) -> &'static str {
+    classify_against_scratch(path, &std::env::temp_dir())
+}
+
+/// The structural classifier, with the scratch root passed in so every class
+/// is reachable regardless of the process's `$TMPDIR`.
+fn classify_against_scratch(path: &Path, scratch: &Path) -> &'static str {
     if let Some(leaf) = path.file_name().and_then(|name| name.to_str()) {
         if leaf == "state" {
             return "leaf-state";
@@ -152,11 +158,10 @@ fn classify_refused_path(path: &Path) -> &'static str {
     if path == Path::new("/") {
         return "filesystem-root";
     }
-    let scratch = std::env::temp_dir();
     if path == scratch {
         return "scratch-root";
     }
-    if path.starts_with(&scratch) {
+    if path.starts_with(scratch) {
         return "scratch-descendant";
     }
     if path == Path::new("/tmp") {
@@ -658,8 +663,101 @@ mod diagnostic_tests {
     }
 
     #[test]
+    fn every_path_class_is_reachable_with_an_explicit_scratch_root() {
+        let scratch = Path::new("/var/example-scratch");
+        assert_eq!(
+            classify_against_scratch(Path::new("/tmp"), scratch),
+            "system-temp"
+        );
+        assert_eq!(classify_against_scratch(scratch, scratch), "scratch-root");
+        assert_eq!(
+            classify_against_scratch(&scratch.join("nodes"), scratch),
+            "scratch-descendant"
+        );
+        assert_eq!(
+            classify_against_scratch(Path::new("/srv/other"), scratch),
+            "outside-scratch"
+        );
+    }
+
+    #[test]
+    fn io_shaped_and_unknown_variants_classify_without_values() {
+        let mut io = refused();
+        io.category = "mistrust-io";
+        io.path_class = "outside-scratch";
+        io.other_read = false;
+        io.other_exec = false;
+        let failed = fs_mistrust::Error::Io {
+            filename: PathBuf::from("/srv/example/nodes"),
+            action: "reading",
+            err: std::sync::Arc::new(std::io::Error::other("redacted")),
+        };
+        assert_eq!(classify_mistrust(&failed), io);
+        let mut other = io;
+        other.category = "mistrust-other";
+        other.path_class = "unknown";
+        assert_eq!(classify_mistrust(&fs_mistrust::Error::StepsExceeded), other);
+        assert_eq!(
+            classify_mistrust(&fs_mistrust::Error::Multiple(Vec::new())),
+            other
+        );
+    }
+
+    /// An error whose source is another `Wrapped`, `depth` levels down.
+    #[derive(Debug)]
+    struct Wrapped {
+        inner: Option<Box<Wrapped>>,
+        leaf: Option<fs_mistrust::Error>,
+    }
+    impl std::fmt::Display for Wrapped {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("wrapped")
+        }
+    }
+    impl std::error::Error for Wrapped {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            match (&self.inner, &self.leaf) {
+                (Some(inner), _) => Some(inner.as_ref()),
+                (None, Some(leaf)) => Some(leaf),
+                (None, None) => None,
+            }
+        }
+    }
+    fn chain(depth: usize, leaf: Option<fs_mistrust::Error>) -> Wrapped {
+        let mut error = Wrapped { inner: None, leaf };
+        for _ in 0..depth {
+            error = Wrapped {
+                inner: Some(Box::new(error)),
+                leaf: None,
+            };
+        }
+        error
+    }
+
+    #[test]
+    fn nested_source_chain_exposes_the_checker_error() {
+        let owner = || fs_mistrust::Error::BadOwner(PathBuf::from("/srv/example/nodes"), 1001);
+        let wrapped = chain(3, Some(owner()));
+        assert_eq!(wrapped.to_string(), "wrapped");
+        let diag = diagnose_create_failure(&wrapped);
+        assert_eq!(diag.category, "mistrust-bad-owner");
+        assert!(diag.owner_differs);
+        // A checker error deeper than the bounded traversal is not exposed.
+        let too_deep = chain(40, Some(owner()));
+        assert_eq!(
+            diagnose_create_failure(&too_deep).category,
+            "mistrust-source-unavailable"
+        );
+        // A chain that ends without a checker error is not exposed either.
+        assert_eq!(
+            diagnose_create_failure(&chain(2, None)).category,
+            "mistrust-source-unavailable"
+        );
+    }
+
+    #[test]
     fn unexposed_source_chain_reports_unavailable() {
-        let plain = std::io::Error::new(std::io::ErrorKind::Other, "redacted");
+        let plain = std::io::Error::other("redacted");
         assert_eq!(
             diagnose_create_failure(&plain),
             StorageDiag {

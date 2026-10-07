@@ -3,6 +3,31 @@ set -euo pipefail
 # Merge stderr into stdout so failure messages stay in the kept log.
 # Output routing only; commands and gates unchanged.
 exec 2>&1
+# Arti (fs-mistrust) refuses a state directory whose ancestors another user can
+# replace. Run the Rust tests from a private 0700 root beneath HOME when every
+# ancestor is owned by root or us and not group/world writable; otherwise keep
+# the inherited TMPDIR and print why, so the test itself stays unweakened.
+trusted_tmp="$HOME/.c$(id -u)"
+if mkdir -p -m 0700 "$trusted_tmp" 2>/dev/null && python3 - "$trusted_tmp" <<'PY'
+import os, stat, sys
+uid = os.getuid()
+path = os.path.realpath(sys.argv[1])
+while True:
+    info = os.lstat(path)
+    if info.st_uid not in (0, uid) or info.st_mode & 0o022:
+        sys.exit(1)
+    parent = os.path.dirname(path)
+    if parent == path:
+        break
+    path = parent
+PY
+then
+  export TMPDIR="$trusted_tmp"
+  echo "ctrn:tmpdir=$TMPDIR"
+else
+  echo "ctrn:tmpdir=inherited ${TMPDIR:-unset}; HOME=$HOME is not a trusted ancestor chain" >&2
+  namei -l "$trusted_tmp" 2>/dev/null || true
+fi
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
 export CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-always}"
@@ -90,6 +115,8 @@ rustup run nightly cargo llvm-cov --version
     test -n "$coverage_target" || exit 2
     case "$coverage_target" in "$PWD"/*) echo 'ctrn: coverage temp inside worktree, refusing' >&2; exit 2;; esac
     trap 'rm -rf -- "$coverage_target"' EXIT
+    # Cargo refuses to clean a target directory without this tag file.
+    printf 'Signature: 8a477f597d28d172789f06886806bc55\n# Created by ctrn CI\n' > "$coverage_target/CACHEDIR.TAG"
     export CARGO_TARGET_DIR="$coverage_target"
     bash .ci/native-coverage.sh
   ) || coverage_rc=$?
