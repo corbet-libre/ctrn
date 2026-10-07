@@ -13,7 +13,7 @@ touch "$GITHUB_PATH" "$GITHUB_ENV"
 
 # Lock hygiene: FD 8 (toolchain) and 9 (state) are owned by run-cached.sh.
 # Close inherited copies so fixture daemons below can never retain the locks.
-exec 8>&- 9>&- 2>/dev/null || true
+{ exec 8>&- 9>&-; } 2>/dev/null || true
 
 # Job-owned daemon cleanup: kill any leftover fixture children on exit.
 # FD 8/9 (toolchain/state locks) are owned by run-cached.sh, never touched here.

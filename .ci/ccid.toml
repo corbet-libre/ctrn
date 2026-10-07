@@ -17,7 +17,7 @@ kind = "commands"
 commands = [["ccid", "tor", "private-network"]]
 
 [render]
-tool_revision = "77a5ac18542750de020ebf753d22c3200530282b"
+tool_revision = "972722d4e488b6fb49a5971d91720c47f30484d6"
 
 [jobs.verify]
 scheduler = "crow"
