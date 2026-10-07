@@ -54,14 +54,14 @@ revision=$(python3 -c 'import tomllib; print(next(p["source"].split("#", 1)[1] f
 test "$(git --git-dir="$RUNNER_TEMP/cfry-source.git" rev-parse refs/heads/main)" = "$revision"
 export GIT_CONFIG_COUNT=2
 export GIT_CONFIG_KEY_0="url.file://$RUNNER_TEMP/cfry-source.git.insteadOf"
-export GIT_CONFIG_VALUE_0=https://github.com/corbet-foss/cfry.git
+export GIT_CONFIG_VALUE_0=https://git.corbet.ch/corbet-foss/cfry.git
 export GIT_CONFIG_KEY_1="$GIT_CONFIG_KEY_0"
-export GIT_CONFIG_VALUE_1=https://github.com/corbet-foss/cfry
+export GIT_CONFIG_VALUE_1=https://git.corbet.ch/corbet-foss/cfry
 printf '%s\n' "$revision" "$FERRY_SOURCE_SHA256" > "$evidence/cfry-source.txt"
 # Validate and retain the accepted dependency snapshot without resolving again.
 run_check resolve bash -c 'cargo metadata --locked --format-version 1 > "$RUNNER_TEMP/dependency-metadata.json"'
 cp Cargo.lock "$evidence/Cargo.lock"
-git clone --quiet https://github.com/corbet-foss/cfry.git "$RUNNER_TEMP/ferry-resolve"
+git clone --quiet https://git.corbet.ch/corbet-foss/cfry.git "$RUNNER_TEMP/ferry-resolve"
 revision=$(python3 -c 'import tomllib; print(next(p["source"].split("#", 1)[1] for p in tomllib.load(open("Cargo.lock", "rb"))["package"] if p["name"] == "cfry"))')
 git -C "$RUNNER_TEMP/ferry-resolve" checkout --quiet "$revision"
 cp "$RUNNER_TEMP/ferry-resolve/Cargo.lock" cfry-Cargo.lock

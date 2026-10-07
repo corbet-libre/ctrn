@@ -61,7 +61,7 @@ version=$(jq -r '.packages[] | select(.name == "wasm-bindgen") | .version' "$RUN
 bash .ci/wasm-tools.sh "$version" "$RUNNER_TEMP/port-bindgen"
 "$RUNNER_TEMP/port-bindgen/wasm-bindgen" --target web --out-dir browser/pkg --out-name ctrn "$CARGO_TARGET_DIR/wasm32-unknown-unknown/debug/ctrn.wasm"
 ferry="$RUNNER_TEMP/cfry"
-git clone --quiet https://github.com/corbet-foss/cfry.git "$ferry"
+git clone --quiet https://git.corbet.ch/corbet-foss/cfry.git "$ferry"
 revision=$(python3 -c 'import tomllib; print(next(p["source"].split("#", 1)[1] for p in tomllib.load(open("Cargo.lock", "rb"))["package"] if p["name"] == "cfry"))')
 git -C "$ferry" checkout --quiet "$revision"
 # Both ports use the same CI-resolved dependency closure.

@@ -282,7 +282,7 @@ def qualify():
                 require(capture(["git", "--git-dir=" + str(mirror), "rev-parse", "refs/heads/main"], env) == FERRY_REV,
                         "Ferry bundle branch does not match reviewed lock")
                 ferry_sources = {p.get("source") for p in packages if p["name"] == "cfry"}
-                require(ferry_sources == {"git+https://github.com/corbet-foss/cfry?branch=main#" + FERRY_REV},
+                require(ferry_sources == {"git+https://git.corbet.ch/corbet-foss/cfry?branch=main#" + FERRY_REV},
                         "root lock does not select exact reviewed Ferry")
                 ferry_lock = subprocess.check_output(["git", "--git-dir=" + str(mirror), "show", FERRY_REV + ":Cargo.lock"], env=env, timeout=30)
                 require(hashlib.sha256(ferry_lock).hexdigest() == FERRY_LOCK_SHA, "Ferry committed lock changed")
@@ -290,9 +290,9 @@ def qualify():
                 (evidence / "cfry-Cargo.lock").write_bytes(ferry_lock)
                 shutil.copyfile("Cargo.lock", evidence / "Cargo.lock")
                 env.update(GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_0="url.file://" + str(mirror) + ".insteadOf",
-                           GIT_CONFIG_VALUE_0="https://github.com/corbet-foss/cfry.git",
+                           GIT_CONFIG_VALUE_0="https://git.corbet.ch/corbet-foss/cfry.git",
                            GIT_CONFIG_KEY_1="url.file://" + str(mirror) + ".insteadOf",
-                           GIT_CONFIG_VALUE_1="https://github.com/corbet-foss/cfry")
+                           GIT_CONFIG_VALUE_1="https://git.corbet.ch/corbet-foss/cfry")
                 write_json(evidence / "ferry-source.json", {"revision": FERRY_REV, "bundle_sha256": sha(bundle), "lock_sha256": FERRY_LOCK_SHA})
                 job.stage("metadata", ["cargo", "metadata", "--locked", "--format-version", "1", "--all-features"], 600)
                 job.stage("dependency-policy", ["python3", ".github/check-first-party.py"], 60)
