@@ -49,7 +49,7 @@ echo 'stage: bootstrap dirs+lock+moon ok'
 # verify.sh scopes LD_LIBRARY_PATH/PKG_CONFIG_PATH/CC to the Tor legs so
 # stable gates keep the proto toolchain environment.
 tool_source=github:NixOS/nixpkgs/b7c2ada94fe99c15b0dbcf4d11fd7850b957a436?narHash=sha256-IItrdb7Puk05RqOBWZYFC5X6Wl1sJmCfh5MWVHw5iMM=
-tool_paths=$(nix build --no-link --print-out-paths "$tool_source#moon" "$tool_source#proto" "$tool_source#jq" "$tool_source#curl" "$tool_source#nodejs_22" "$tool_source#python3" "$tool_source#openssl" "$tool_source#chromium" "$tool_source#cargo-llvm-cov" "$tool_source#git" "$tool_source#gcc" "$tool_source#gnumake" "$tool_source#pkg-config" "$tool_source#libevent" "$tool_source#zlib")
+tool_paths=$(nix build --no-link --print-out-paths "$tool_source#moon" "$tool_source#proto" "$tool_source#jq" "$tool_source#curl" "$tool_source#nodejs_22" "$tool_source#python3" "$tool_source#openssl" "$tool_source#chromium" "$tool_source#cargo-llvm-cov" "$tool_source#git" "$tool_source#gcc" "$tool_source#gnumake" "$tool_source#pkg-config" "$tool_source#libevent" "$tool_source#zlib" "$tool_source#cargo-deny" "$tool_source#llvmPackages.clang-unwrapped")
 for path in $tool_paths; do PATH="$path/bin:$PATH"; done
 export CI_TOR_LIB_OUT="$(nix build --no-link --print-out-paths "$tool_source#libevent^out" "$tool_source#openssl^out" "$tool_source#zlib^out")"
 export CI_TOR_LIB_DEV="$(nix build --no-link --print-out-paths "$tool_source#libevent^dev" "$tool_source#openssl^dev" "$tool_source#zlib^dev")"
@@ -62,15 +62,13 @@ export PATH="$(dirname "$CCID_BIN"):$CARGO_HOME/bin:$PROTO_HOME/shims:$PROTO_HOM
 export CI_JOBS="${CI_JOBS:-2}" CARGO_BUILD_JOBS="${CI_JOBS:-2}"
 export RUST_TEST_THREADS="${CI_TEST_THREADS:-2}"
 export CARGO_NET_GIT_FETCH_WITH_CLI=true
-if [ -n "${GIT_CONFIG_COUNT:-}" ]; then
-  echo 'GIT_CONFIG_COUNT is already set; refusing to overwrite job git config' >&2
-  exit 2
-fi
-export GIT_CONFIG_COUNT=2
-export GIT_CONFIG_KEY_0='url.https://git.corbet.ch/corbet-libs/.insteadOf'
-export GIT_CONFIG_VALUE_0='https://github.com/corbet-libs/'
-export GIT_CONFIG_KEY_1='url.https://git.corbet.ch/corbet-foss/.insteadOf'
-export GIT_CONFIG_VALUE_1='https://github.com/corbet-foss/'
+# Append to any git config the verified runtime already supplies through the environment.
+git_config_base=${GIT_CONFIG_COUNT:-0}
+export GIT_CONFIG_COUNT=$((git_config_base + 2))
+export "GIT_CONFIG_KEY_$((git_config_base + 0))=url.https://git.corbet.ch/corbet-libs/.insteadOf"
+export "GIT_CONFIG_VALUE_$((git_config_base + 0))=https://github.com/corbet-libs/"
+export "GIT_CONFIG_KEY_$((git_config_base + 1))=url.https://git.corbet.ch/corbet-foss/.insteadOf"
+export "GIT_CONFIG_VALUE_$((git_config_base + 1))=https://github.com/corbet-foss/"
 # Mirror the CI actions/cache entry for the fixture-owned Tor tool cache in
 # persistent job state (best effort; a miss only rebuilds ephemerally).
 # HOME-owned, no host mutation; freed on job exit with the state dir.
