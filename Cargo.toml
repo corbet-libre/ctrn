@@ -16,7 +16,7 @@ default = ["arti"]
 arti = ["dep:arti-client", "dep:tor-hsservice", "dep:tor-hscrypto", "dep:tor-keymgr", "dep:tor-rtcompat", "dep:tor-proto", "dep:tor-cell", "dep:safelog", "dep:tokio", "dep:tor-config", "dep:tor-guardmgr", "dep:tracing", "dep:tor-error", "dep:fs-mistrust"]
 
 [dependencies]
-cfry = { git = "https://git.corbet.ch/corbet-foss/cfry.git", branch = "v01" }
+cfry = { git = "https://git.corbet.ch/corbet-foss/cfry.git", branch = "main" }
 async-trait = "0.1"
 futures = "0.3"
 data-encoding = "2.9"
