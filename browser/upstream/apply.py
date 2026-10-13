@@ -152,6 +152,15 @@ def main():
             replacements += count
     if replacements < 10:
         raise SystemExit("unexpected pinned dependency layout")
+
+    # Public browser builds enter Tor through Snowflake bridges: bridge lines
+    # for TorJS and a channel deadline that fits a WebRTC proxy set-up. Both
+    # are written against the fully patched service tree with local Arti paths, so they come last.
+    if stage == "service":
+        for checkout, patch in [(tor_js, "tor-js-bridges.patch"), (arti, "arti-snowflake-timeout.patch")]:
+            git(checkout, "apply", "--check", str(source / patch))
+            git(checkout, "apply", str(source / patch))
+            post_overlay_patches.append((checkout, patch))
     inputs = [patch for _, patch in patches + post_overlay_patches] + [overlay for overlay, _ in overlays]
     if stage in {"service", "test-network"}:
         inputs.append("scoped_identity.py")

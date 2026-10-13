@@ -15,8 +15,8 @@ const torDist = resolve(process.env.TORJS_DIST ?? '');
 const fixturePath = process.env.TOR_FIXTURE_JSON;
 if (!process.env.TORJS_DIST || !fixturePath || !process.env.FERRY_BROWSER) throw new Error('fixture paths required');
 const fixture = JSON.parse(await readFile(fixturePath, 'utf8'));
-const network = 'private';
-const contractDeadlineMs = 900_000;
+const network = fixture.testOnly === false ? 'public' : 'private';
+const contractDeadlineMs = network === 'public' ? 1_500_000 : 900_000;
 if (!binary || !artifact) throw new Error('BROWSER_BIN and BROWSER_EVIDENCE are required');
 let canaryConnections = 0;
 const canary = createTcpServer(socket => {
@@ -77,6 +77,9 @@ let browserMetadata;
 let nextId = 1;
 const pending = new Map();
 const forbiddenRequests = [];
+const brokerEndpoints = new Set(fixture.snowflake === true
+  ? ['https://snowflake-broker.torproject.net/client', 'https://1098762253.rsc.cdn77.org/client'] : []);
+let brokerRequests = 0;
 const loaded = new Set();
 let deadline;
 
@@ -128,6 +131,11 @@ try {
       const { requestId, request } = message.params;
       if (request.url.startsWith(origin + '/')) {
         command('Fetch.continueRequest', { requestId }).catch(() => {});
+      } else if (request.method === 'POST' && brokerEndpoints.has(request.url)) {
+        // Snowflake rendezvous with the Tor Project broker: the only external
+        // HTTP the public Snowflake contract allows.
+        brokerRequests += 1;
+        command('Fetch.continueRequest', { requestId }).catch(() => {});
       } else {
         forbiddenRequests.push(request.url);
         command('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }).catch(() => {});
@@ -156,9 +164,10 @@ try {
   if (!result.result || !('value' in result.result)) throw new Error('Browser contract returned no evidence');
   if (forbiddenRequests.length) throw new Error(`Unexpected external requests: ${JSON.stringify(forbiddenRequests)}`);
   if (canaryConnections !== 0) throw new Error('Non-relay canary received a TCP connection');
+  if (fixture.snowflake === true && brokerRequests === 0) throw new Error('Snowflake contract made no broker request');
   const evidence = { source: process.env.CI_COMMIT_SHA, network, browser: metadata.Browser,
     runtime: process.version, https: true, contract: result.result.value, nonRelayCanaryConnections: canaryConnections,
-    unexpectedExternalRequests: forbiddenRequests };
+    unexpectedExternalRequests: forbiddenRequests, snowflakeBrokerRequests: brokerRequests };
   await writeFile(artifact, JSON.stringify(evidence, null, 2) + '\n');
   process.stdout.write(JSON.stringify(evidence) + '\n');
 } catch (error) {
@@ -177,8 +186,11 @@ try {
     source: process.env.CI_COMMIT_SHA, network, testNetworkOnly: network === 'private',
     browser: browserMetadata?.Browser, runtime: process.version, progress,
     nonRelayCanaryConnections: canaryConnections,
-    failure: String(error).slice(0, 8192), chromiumStderr: stderr.slice(-8000),
-    unexpectedExternalRequests: forbiddenRequests.slice(0, 16).map(url => url.slice(0, 512)),
+    snowflakeBrokerRequests: brokerRequests,
+    failure: network === 'private' ? String(error).slice(0, 8192) : 'Public browser contract failed',
+    chromiumStderr: network === 'private' ? stderr.slice(-8000) : undefined,
+    unexpectedExternalRequests: network === 'private'
+      ? forbiddenRequests.slice(0, 16).map(url => url.slice(0, 512)) : forbiddenRequests.length,
   }, null, 2) + '\n');
   throw error;
 } finally {

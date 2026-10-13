@@ -1,0 +1,18 @@
+diff --git a/crates/tor-chanmgr/src/builder.rs b/crates/tor-chanmgr/src/builder.rs
+index 0cc30f56d..1769fcc6d 100644
+--- a/crates/tor-chanmgr/src/builder.rs
++++ b/crates/tor-chanmgr/src/builder.rs
+@@ -196,7 +196,12 @@ where
+         use tor_rtcompat::SleepProviderExt;
+ 
+         // TODO: make this an option.  And make a better value.
+-        let delay = if target.chan_method().is_direct() {
++        // Browser builds reach their bridge through a Snowflake proxy: the
++        // broker exchange, WebRTC set-up and the Tor handshake through a
++        // volunteer proxy routinely take longer than the native limits.
++        let delay = if cfg!(target_arch = "wasm32") {
++            std::time::Duration::new(45, 0)
++        } else if target.chan_method().is_direct() {
+             std::time::Duration::new(5, 0)
+         } else {
+             std::time::Duration::new(10, 0)

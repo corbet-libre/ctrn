@@ -60,5 +60,51 @@ export async function runtimeVectors() {
   await tick();
   timed.close();
   check(lateClosed === 3 && timers.size === 0, 'timeout disposes late results');
-  return 6;
+
+  const services = [], accepts = [], clientsClosedBeforeReuse = closed;
+  class ListenerTorClient extends TorClient {
+    async hostOnionWithKey(port) {
+      const service = {
+        host, port, readiness: 'running', closes: 0, frees: 0,
+        close() { service.closes++; },
+        free() { service.frees++; },
+        accept() { const d = deferred(); accepts.push(d); return d.promise; },
+      };
+      services.push(service);
+      return service;
+    }
+  }
+  const reusable = await createTorJsOnionNode({
+    ...options, load: async () => ({TorClient: ListenerTorClient, Log: class {}}),
+  });
+  const oldListener = await reusable.listen();
+  oldListener.close();
+  oldListener.close();
+  check(services[0].closes === 1 && services[0].frees === 1, 'listener disposal is idempotent');
+  const accepting = await reusable.listen();
+  check(services.length === 2 && reusable.state === 'Ready', 'close permits a fresh service');
+  const cancelled = accepting.accept().then(() => null, error => error.message);
+  await tick();
+  check(accepts.length === 1, 'original service accept is pending');
+  accepting.close();
+  check(await cancelled === 'ctrn:Unavailable', 'cancelled accept remains coarse after listener release');
+  const currentListener = await reusable.listen();
+  check(services.length === 3 && services[2].closes === 0, 'fresh service survives old accept cancellation');
+  let cancelledStreamClosed = 0, cancelledStreamFreed = 0;
+  accepts[0].resolve({close() { cancelledStreamClosed++; }, free() { cancelledStreamFreed++; }});
+  await tick();
+  oldListener.close();
+  accepting.close();
+  check(cancelledStreamClosed === 1 && cancelledStreamFreed === 1
+    && services[2].closes === 0 && reusable.state === 'Ready', 'late old accept cannot close fresh service');
+  currentListener.close();
+  currentListener.close();
+  reusable.close();
+  reusable.close();
+  check(services.every(service => service.closes === 1 && service.frees === 1)
+    && closed === clientsClosedBeforeReuse + 1 && timers.size === 0,
+    'all service generations and runtime released exactly once');
+  // Existing six groups plus listener recreation, cancelled/late accept, and
+  // idempotent cleanup across the old and current service generations.
+  return 9;
 }
