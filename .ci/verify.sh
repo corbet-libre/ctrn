@@ -23,6 +23,7 @@ cleanup_job_daemons() {
 trap cleanup_job_daemons EXIT
 
 rustc --version
+bash .ci/update-our-crates.sh
 cargo metadata --locked --format-version 1 > /dev/null
 python3 .github/check-first-party.py
 cargo fmt --all --check
