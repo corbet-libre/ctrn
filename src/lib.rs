@@ -4,6 +4,7 @@
 pub mod arti;
 #[cfg(target_arch = "wasm32")]
 pub mod browser;
+mod client;
 mod endpoint;
 pub mod messages;
 mod node;
@@ -19,6 +20,7 @@ mod tracked;
 pub use address::{Address, MAX_ADDRESS_BYTES, Scheme};
 pub use async_trait::async_trait;
 pub use capabilities::{Capabilities, LatencyClass};
+pub use client::{CLIENT_ONLY, ClientOnly};
 pub use endpoint::{OnionEndpoint, TOR3, scheme};
 pub use error::{Error, ErrorKind};
 pub use io::{Backend, BoxStream, ByteStream, Listener, MaybeSend, MaybeSync};
