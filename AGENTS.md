@@ -15,7 +15,7 @@ Write code comments and documentation in English.
 
 ## Quality boundary
 
-- Do not run Cargo on the workstation. GitHub Actions runs current stable Rust,
+- Do not run Cargo locally. GitHub Actions runs current stable Rust,
   fmt, Clippy with warnings denied, native/wasm vectors and real private Tor.
 - Tests need no external accounts. No deployment, publication or payments.
 - First-party git dependencies follow main; lock exactly one revision per crate.
