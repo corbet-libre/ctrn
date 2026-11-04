@@ -104,7 +104,86 @@ export async function runtimeVectors() {
   check(services.every(service => service.closes === 1 && service.frees === 1)
     && closed === clientsClosedBeforeReuse + 1 && timers.size === 0,
     'all service generations and runtime released exactly once');
-  // Existing six groups plus listener recreation, cancelled/late accept, and
-  // idempotent cleanup across the old and current service generations.
-  return 9;
+
+  // A stalled first handshake is retried once on a fresh circuit inside the
+  // same operation deadline; establishment sends no application bytes.
+  const events = [];
+  let calls = 0;
+  class RetryTorClient extends TorClient {
+    connectOnion() {
+      calls++;
+      if (calls === 1) return Promise.reject(new Error('tor-js:OnionTransport'));
+      const d = deferred(); dials.push(d); return d.promise;
+    }
+  }
+  const retrying = await createTorJsOnionNode({...options,
+    dialFirstAttemptMs: 50, dialObserver: (e) => events.push(e),
+    load: async () => ({TorClient: RetryTorClient, Log: class {}})});
+  const dial = retrying.connect(host, 443);
+  await tick();
+  check(calls === 2 && events.length === 1 && events[0].attempt === 1 && events[0].ok === false,
+    'stalled first handshake is retried on a fresh circuit and reports the failure');
+  dials.at(-1).resolve({close() {}, free() {}});
+  const stream = await dial;
+  check(calls === 2 && events.length === 2 && events[1].attempt === 2 && events[1].ok === true,
+    'retry dials a fresh circuit and reports the recovery');
+  check(typeof stream.read === 'function' && typeof stream.write === 'function', 'retried dial owns a stream');
+  stream.close();
+  retrying.close();
+
+  // Two failed handshakes still fail closed and release the slot.
+  const failures = [];
+  const behavior = { fail: true };
+  class FlakyTorClient extends TorClient {
+    connectOnion() {
+      connections++;
+      if (behavior.fail) return Promise.reject(new Error('tor-js:OnionTransport'));
+      const d = deferred(); dials.push(d); return d.promise;
+    }
+  }
+  const failing = await createTorJsOnionNode({...options, maximumStreams: 1,
+    dialObserver: (e) => failures.push(e),
+    load: async () => ({TorClient: FlakyTorClient, Log: class {}})});
+  let message = '';
+  try { await failing.connect(host, 443); } catch (error) { message = error.message; }
+  check(message === 'ctrn:Unavailable' && failures.length === 2
+    && failures.every(e => e.ok === false), 'double failure stays coarse and reports both attempts');
+  behavior.fail = false;
+  const unblocked = failing.connect(host, 443);
+  await tick();
+  dials.at(-1).resolve({close() {}, free() {}});
+  (await unblocked).close();
+  check(failing.state === 'Ready', 'double failure releases its slot for the next dial');
+  failing.close();
+  check(await failing.connect(host, 443).then(() => false, () => true), 'stop rejects dials after double failure');
+
+  // Preload warmup never throws, never leaves Ready, and closes its stream.
+  let warmCloses = 0;
+  class WarmTorClient extends TorClient {
+    connectOnion() { connections++; const d = deferred(); dials.push(d); return d.promise; }
+  }
+  const warming = await createTorJsOnionNode({...options,
+    load: async () => ({TorClient: WarmTorClient, Log: class {}})});
+  check(await warming.warmup('127.0.0.1', 443) === false, 'invalid warmup target reports false');
+  check(warming.state === 'Ready', 'invalid warmup keeps Ready');
+  const warmingUp = warming.warmup(host, 443);
+  await tick();
+  dials.at(-1).resolve({close() { warmCloses++; }, free() {}});
+  check(await warmingUp === true && warmCloses === 1, 'warmup closes its preload stream');
+  const afterWarm = warming.connect(host, 443);
+  await tick();
+  dials.at(-1).resolve({close() {}, free() {}});
+  (await afterWarm).close();
+  check(connections >= 1 && warming.state === 'Ready', 'dial works after warmup without leaking slots');
+  warming.close();
+  check(await warming.warmup(host, 443) === false, 'warmup after stop reports false');
+  let badConfig = '';
+  try { await createTorJsOnionNode({...options, dialFirstAttemptMs: 0}); } catch (error) { badConfig = error.message; }
+  check(badConfig === 'ctrn:InvalidConfiguration', 'non-positive first-attempt budget is refused');
+  badConfig = '';
+  try { await createTorJsOnionNode({...options, dialObserver: 'yes'}); } catch (error) { badConfig = error.message; }
+  check(badConfig === 'ctrn:InvalidConfiguration', 'non-function observer is refused');
+  // Existing nine groups plus dial retry on a fresh circuit, double-failure
+  // slot release, and preload warmup that never throws.
+  return 12;
 }

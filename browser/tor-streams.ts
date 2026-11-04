@@ -45,6 +45,11 @@ export interface TorImplementation {
 export interface OnionIdentity {
   onionKey(scope: Uint8Array): Uint8Array | Promise<Uint8Array>;
 }
+export interface DialAttempt {
+  attempt: number;
+  elapsedMs: number;
+  ok: boolean;
+}
 export interface TorOptions {
   gateway?: string | string[];
   snowflake?: true | Record<string, unknown>;
@@ -54,6 +59,12 @@ export interface TorOptions {
   bootstrapDeadlineMs: number;
   operationDeadlineMs: number;
   maximumStreams?: number;
+  /** First dial attempt budget in ms (default 30_000). The single retry, if
+   * needed, uses whatever the operation deadline still has left. */
+  dialFirstAttemptMs?: number;
+  /** Redacted per-attempt dial progress (attempt number, timing, outcome).
+   * Never receives routes, endpoints or dependency diagnostics. */
+  dialObserver?: (attempt: DialAttempt) => void;
   clock?: Clock;
   load?: () => Promise<TorImplementation>;
   signal?: AbortSignal;
@@ -110,7 +121,7 @@ function snowflakeProvider(transport: SnowflakeTransport) {
  * configuration) or, for private test networks only, an explicit gateway list.
  */
 export async function createTorJsOnionNode({ gateway, snowflake, storage, scope, identity, bootstrapDeadlineMs,
-  operationDeadlineMs, maximumStreams = 64, clock = systemClock,
+  operationDeadlineMs, maximumStreams = 64, dialFirstAttemptMs = 30_000, dialObserver, clock = systemClock,
   load = () => import('tor-js/wasm-file'), signal }: Partial<TorOptions> = {}) {
   const gateways = gateway === undefined ? [] : typeof gateway === 'string' ? [gateway] : gateway;
   const viaSnowflake = snowflake !== undefined;
@@ -119,7 +130,9 @@ export async function createTorJsOnionNode({ gateway, snowflake, storage, scope,
       || (!viaSnowflake && (!Array.isArray(gateways) || gateways.length < 1 || gateways.length > 16
         || [...gateways].some(x => typeof x !== 'string' || !x.length || x.length > 4096)))
       || !bounded(bootstrapDeadlineMs, 600_000) || !bounded(operationDeadlineMs, 60_000)
-      || !bounded(maximumStreams, 64)) throw invalid();
+      || !bounded(maximumStreams, 64)
+      || (dialFirstAttemptMs !== undefined && !bounded(dialFirstAttemptMs, 60_000))
+      || (dialObserver !== undefined && typeof dialObserver !== 'function')) throw invalid();
   if (!(scope instanceof Uint8Array) || scope.length !== 32 || typeof identity?.onionKey !== "function") throw invalid();
   let transport: SnowflakeTransport | undefined;
   try {
@@ -225,14 +238,62 @@ export async function createTorJsOnionNode({ gateway, snowflake, storage, scope,
     if (closedSignal.signal.aborted) throw failure();
     state = 'Ready';
   } catch { close(); throw failure(); }
+  const observe = (attempt: number, started: number, ok: boolean) => {
+    try { dialObserver?.({ attempt, elapsedMs: clock.now() - started, ok }); } catch { /* observer never breaks a dial */ }
+  };
+  /** One establishment attempt: Arti enforces the per-attempt budget, the
+   * outer run enforces the remaining operation budget and stop. */
+  const attemptConnect = (target: string, targetPort: number, ms: number, remaining: number) =>
+    run(() => client.connectOnion(target, targetPort, ms), remaining, dispose);
   return {
     get state() { return state; },
+    /** Preload dial: establish and immediately close a circuit to the next
+     * operation's target while the app still preloads, so the timed dial
+     * reuses warm circuits and a fetched HS descriptor. Never throws and
+     * never changes node state; call sequentially before the first dial. */
+    async warmup(host: string, port: number, ms = Math.min(30_000, operationDeadlineMs!)) {
+      try {
+        if (state !== 'Ready' || !bounded(Math.floor(ms), operationDeadlineMs!)) return false;
+        const checked = new OnionEndpoint(host, port);
+        const target = checked.host, targetPort = checked.port; checked.free();
+        const release = reserve();
+        try {
+          dispose(await attemptConnect(target, targetPort, Math.floor(ms), Math.floor(ms)));
+          release(); return true;
+        } catch { release(); return false; }
+      } catch { return false; }
+    },
     async connect(host: string, port: number) {
       const checked = new OnionEndpoint(host, port);
       const target = checked.host, targetPort = checked.port; checked.free();
       const release = reserve();
-      try { return own(await run(() => client.connectOnion(target, targetPort, operationDeadlineMs), operationDeadlineMs, dispose), release); }
-      catch { release(); throw failure(); }
+      // Dial establishment sends no application bytes, so one retry of the
+      // handshake on a fresh circuit stays inside "no retry follows an
+      // unknown write". Both attempts share the one operation deadline; the
+      // deadline itself is never raised. The fresh circuit also leaves any
+      // stalled Snowflake proxy behind: the Rust driver replaces a proxy
+      // that delivers nothing for 20 s on its own.
+      const started = clock.now();
+      const firstBudget = Math.min(dialFirstAttemptMs!, operationDeadlineMs!);
+      try {
+        const firstStart = clock.now();
+        try {
+          const remaining = Math.max(1, Math.floor(operationDeadlineMs! - (clock.now() - started)));
+          const stream = own(await attemptConnect(target, targetPort,
+            Math.max(1, Math.min(firstBudget, remaining)), remaining), release);
+          observe(1, firstStart, true);
+          return stream;
+        } catch { observe(1, firstStart, false); }
+        if (state !== 'Ready') throw failure();
+        const secondStart = clock.now();
+        try {
+          const remaining = Math.floor(operationDeadlineMs! - (secondStart - started));
+          if (remaining < 1) throw failure();
+          const stream = own(await attemptConnect(target, targetPort, remaining, remaining), release);
+          observe(2, secondStart, true);
+          return stream;
+        } catch { observe(2, secondStart, false); throw failure(); }
+      } catch { release(); throw failure(); }
     },
     async listen({ port = 443, maximumStreams: maximum = 32, deadlineMs = bootstrapDeadlineMs } = {}) {
       if (state !== 'Ready' || listener || !bounded(port, 65535) || !bounded(maximum, 32)
@@ -299,6 +360,15 @@ export async function createTorJsBackend(options?: Partial<TorOptions>) {
       const endpoint = OnionEndpoint.fromBytes(address.bytes);
       try { return await node.connect(endpoint.host, endpoint.port); }
       finally { endpoint.free(); }
+    },
+    /** Preload dial through the opaque address form. Never throws. */
+    async warmup(address: Address, ms?: number) {
+      try {
+        if (address?.scheme !== 'tor' || !(address.bytes instanceof Uint8Array) || address.bytes.length !== 65) return false;
+        const endpoint = OnionEndpoint.fromBytes(address.bytes);
+        try { return await node.warmup(endpoint.host, endpoint.port, ms); }
+        finally { endpoint.free(); }
+      } catch { return false; }
     },
     async listen() {
       const listener = await node.listen();

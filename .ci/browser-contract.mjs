@@ -12,7 +12,7 @@ export async function runTorRuntimeContract() {
   const progress = globalThis.__ctrnTorRuntime = {stage: 'initialization', passed: []};
   check(location.protocol === 'https:' && isSecureContext, 'HTTPS secure context');
   await Promise.all([initCtrn(), initFerry()]);
-  check(await runtimeVectors() === 6, "controlled lifecycle vectors");
+  check(await runtimeVectors() === 12, "controlled lifecycle vectors");
   progress.passed.push("controlled cancellation, pending capacity, deadlines and scoped-key transfer");
   const fixture = await (await fetch('/fixture.json')).json();
   const privateNetwork = fixture.testOnly === true;
