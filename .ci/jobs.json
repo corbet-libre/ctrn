@@ -1,43 +1,55 @@
 {
   "schema": 1,
   "generator": "ccid render v1",
-  "tool_revision": "972722d4e488b6fb49a5971d91720c47f30484d6",
-  "manifest_sha256": "aeee5b9eb328e96109b21c90db203d931f05ea8a57f9a95398074e51c7adb144",
+  "tool_revision": "bd9aff07073185fb0a3503bab331aedefb6d8fd2",
+  "manifest_sha256": "ce3388d88e61184d2020ff33d4a315c5b1c374ca5277867b6d12fdabf58c940a",
   "jobs": {
     "private-network": {
       "job": "private-network",
-      "scheduler": "crow",
+      "scheduler": "forgejo",
       "checks": [
         "private-network"
       ],
-      "workflow": "tor-private",
+      "workflow": "private-network",
       "command": [
         "bash",
         ".ci/run-cached.sh"
+      ],
+      "runs_on": "heavy",
+      "events": [
+        "manual"
       ]
     },
     "snowflake-browser": {
       "job": "snowflake-browser",
-      "scheduler": "crow",
+      "scheduler": "forgejo",
       "checks": [
         "snowflake-browser"
       ],
-      "workflow": "tor-snowflake",
+      "workflow": "snowflake-browser",
       "command": [
         "bash",
         ".ci/run-cached.sh"
+      ],
+      "runs_on": "heavy",
+      "events": [
+        "manual"
       ]
     },
     "verify": {
       "job": "verify",
-      "scheduler": "crow",
+      "scheduler": "forgejo",
       "checks": [
         "verify"
       ],
-      "workflow": "repository-jobs",
+      "workflow": "ci",
       "command": [
         "bash",
         ".ci/run-cached.sh"
+      ],
+      "runs_on": "heavy",
+      "events": [
+        "manual"
       ]
     }
   }
