@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "generator": "ccid render v1",
-  "tool_revision": "bd9aff07073185fb0a3503bab331aedefb6d8fd2",
-  "manifest_sha256": "ce3388d88e61184d2020ff33d4a315c5b1c374ca5277867b6d12fdabf58c940a",
+  "tool_revision": "",
+  "manifest_sha256": "c50ba75a6de92732bebc38bd55b33e8ca7d5c1138fdcfbfc045e078b62dde506",
   "jobs": {
     "private-network": {
       "job": "private-network",
@@ -18,7 +18,8 @@
       "runs_on": "heavy",
       "events": [
         "manual"
-      ]
+      ],
+      "archive_inputs": true
     },
     "snowflake-browser": {
       "job": "snowflake-browser",
@@ -34,7 +35,8 @@
       "runs_on": "heavy",
       "events": [
         "manual"
-      ]
+      ],
+      "archive_inputs": true
     },
     "verify": {
       "job": "verify",
@@ -50,7 +52,8 @@
       "runs_on": "heavy",
       "events": [
         "manual"
-      ]
+      ],
+      "archive_inputs": true
     }
   }
 }
