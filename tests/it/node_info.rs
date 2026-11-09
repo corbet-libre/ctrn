@@ -1,5 +1,6 @@
 //! TOR3 metadata and opaque endpoint vectors through the maintained onion parser.
 //! PeerInfo signature authentication remains the caller's responsibility.
+#![cfg(not(target_arch = "wasm32"))]
 
 use ctrn::{Address, ErrorKind, OnionEndpoint, TOR3, scheme};
 

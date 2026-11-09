@@ -82,3 +82,7 @@ required-features = ["arti"]
 [[example]]
 name = "public_network"
 required-features = ["arti"]
+
+# Rule 1 exception (a test tier that must run alone): `browser_bridge` is the wasm32 in-browser suite
+# that `.ci/v01-browser-bridge.py` compiles and drives by target name; every other integration test is a
+# module of `tests/it/main.rs` (the `it` target).

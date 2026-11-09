@@ -11,7 +11,7 @@ Write comments and documentation in English. Owned code forbids unsafe Rust
 - `check -p ctrn --locked --target wasm32-unknown-unknown --lib` (exit 0)
 - CI-only (GHA `.ci/verify.sh`): `clippy --locked --all-targets --all-features`
   (red locally: `io_other` lint under local 1.98, pre-existing), wasm exec
-  vectors (`--target wasm32-unknown-unknown --test contracts --test messages`),
+  vectors (`--target wasm32-unknown-unknown --test it`),
   private-Tor integration + coverage (`docs/CI.md`).
 
 ## Hard invariants (each with its enforcing test in `tests/`)

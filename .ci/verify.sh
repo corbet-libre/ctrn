@@ -46,7 +46,7 @@ cargo check --locked --target wasm32-unknown-unknown --lib
 )
 export PATH="$(tail -n 1 "$GITHUB_PATH"):$PATH"
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner
-cargo test --locked --target wasm32-unknown-unknown --no-default-features --test contracts --test messages
+cargo test --locked --target wasm32-unknown-unknown --no-default-features --test it
 # Nightly context: bare `cargo`/`rustc` on PATH are the real stable binaries
 # (run-cached.sh prepends the stable toolchain dir), so `cargo +nightly`
 # would fail. Resolve the actual nightly binaries explicitly (cshm precedent);
