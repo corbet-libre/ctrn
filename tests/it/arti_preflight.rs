@@ -2,7 +2,7 @@
 //! Failure categories also surface as static tracing events (see
 //! support/arti_init_log.rs); the asserted ctrn contexts stay exact.
 #![cfg(all(feature = "arti", not(target_arch = "wasm32")))]
-#[path = "support/arti_init_log.rs"]
+#[path = "../support/arti_init_log.rs"]
 mod arti_init_log;
 use ctrn::{
     Network, Scope,
