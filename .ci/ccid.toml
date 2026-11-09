@@ -41,3 +41,5 @@ checks = ["snowflake-browser"]
 workflow = "snowflake-browser"
 command = ["bash", ".ci/run-cached.sh"]
 events = ["manual"]
+
+[check_shell]
