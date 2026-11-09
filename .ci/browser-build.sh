@@ -12,9 +12,9 @@ port_target="${CARGO_TARGET_DIR:-$PWD/target}"
 export CARGO_TARGET_DIR="${TORJS_TARGET_DIR:-$RUNNER_TEMP/torjs-target}"
 torjs="$RUNNER_TEMP/tor-js"
 arti="$RUNNER_TEMP/arti"
-git clone --quiet https://github.com/privacy-ethereum/tor-js.git "$torjs"
+git clone --quiet "${TORJS_GIT_URL:-https://github.com/privacy-ethereum/tor-js.git}" "$torjs"
 git -C "$torjs" checkout --quiet 65bb21d536a405ba706689ca384fad2ee25e60a7
-git clone --quiet https://github.com/voltrevo/arti.git "$arti"
+git clone --quiet "${ARTI_GIT_URL:-https://github.com/voltrevo/arti.git}" "$arti"
 git -C "$arti" checkout --quiet 2be5b51e895a687d1e7fc3ce1c01896730bcb9d3
 browser_stage="${TOR_BROWSER_STAGE:-test-network}"
 case "$browser_stage" in
