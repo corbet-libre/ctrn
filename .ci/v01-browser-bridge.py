@@ -20,7 +20,7 @@ import tomllib
 from urllib.parse import urlsplit
 
 BRANCH = "foreman/v01-browser-bridge-20261005"
-REPOSITORY = "https://forge.corbet.ch/corbet-foss/ctrn.git"
+REPOSITORY = "https://forge.corbet.ch/corbet-libre/ctrn.git"
 LOCK_SHA = "c7929dc56050d6072e64a226541292c1a5528ea15d41b69bac85f7478abe3733"
 FERRY_REV = "219611e3dd0c50bbc284bff79f95651453524564"
 FERRY_BUNDLE_SHA = "bacbe255a9d41e280104197de5bacbc959e9371d9d209d402aacc3e738860c3f"

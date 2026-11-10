@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.98"
 description = "Bounded Tor onion stream backend for Mesh"
 license = "LGPL-3.0-only WITH LGPL-3.0-linking-exception"
-repository = "https://git.corbet.ch/corbet-foss/ctrn.git"
+repository = "https://git.corbet.ch/corbet-libre/ctrn.git"
 publish = false
 
 [lib]
