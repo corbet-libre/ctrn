@@ -20,7 +20,7 @@ commands = [["ccid", "tor", "private-network"]]
 render_schema = 2
 [jobs.verify]
 scheduler = "forgejo"
-runs_on = "heavy"
+runs_on = "linux"
 checks = ["verify"]
 workflow = "ci"
 command = ["bash", ".ci/run-cached.sh"]
@@ -28,7 +28,7 @@ events = ["manual"]
 
 [jobs.private-network]
 scheduler = "forgejo"
-runs_on = "heavy"
+runs_on = "linux"
 checks = ["private-network"]
 workflow = "private-network"
 command = ["bash", ".ci/run-cached.sh"]
@@ -36,7 +36,7 @@ events = ["manual"]
 
 [jobs.snowflake-browser]
 scheduler = "forgejo"
-runs_on = "heavy"
+runs_on = "linux"
 checks = ["snowflake-browser"]
 workflow = "snowflake-browser"
 command = ["bash", ".ci/run-cached.sh"]
