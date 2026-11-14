@@ -2,7 +2,7 @@
   "schema": 1,
   "generator": "ccid render v1",
   "tool_revision": "",
-  "manifest_sha256": "68f1483eb89b0b18cfbfd4a5cb215664982ed558822cef62033611c92f52a556",
+  "manifest_sha256": "f7cef37bb9569ba0c25baa25dd7a2a02509b8f542d178d2b6b802e981aa65339",
   "jobs": {
     "private-network": {
       "job": "private-network",
